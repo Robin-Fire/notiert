@@ -119,7 +119,16 @@ export const ItemFilterSchema = Z.object({
   includeCompleted: Z.boolean().default(false),
   cursor: Z.object({ sortAt: Z.number(), id: Z.string(), priorityPosition: Z.number().int().nonnegative().optional(), kindRank: Z.number().int().min(0).max(2).optional() }).optional(), limit: Z.number().int().min(1).max(100).default(50),
 })
-export const CaptureSubmitSchema = Z.object({ requestId: Z.string().uuid(), generation: Z.number().int().nonnegative(), body: Z.string().max(100000), tags:Z.array(Z.string().max(40)).max(20).optional(), categoryId: Z.string().uuid().nullable().optional(), subcategoryId: Z.string().uuid().nullable().optional(), captureKind: Z.literal('task').optional() })
+export const CaptureSubmitSchema = Z.object({ requestId: Z.string().uuid(), generation: Z.number().int().nonnegative(), body: Z.string().max(100000), bodyHtml: BodyHtmlSchema, tags:Z.array(Z.string().max(40)).max(20).optional(), categoryId: Z.string().uuid().nullable().optional(), subcategoryId: Z.string().uuid().nullable().optional(), captureKind: Z.literal('task').optional() })
+export const CaptureRecentUpdateSchema = Z.object({
+  id: Z.string().uuid(),
+  expectedRevision: Z.number().int().nonnegative(),
+  body: Z.string().max(100000),
+  bodyHtml: BodyHtmlSchema,
+  tags: Z.array(Z.string().max(40)).max(20),
+  images: Z.array(ImageRefSchema.extend({ dataUrl: ImageDataSchema.optional() })).max(5).optional(),
+})
+export type CaptureRecentUpdate = z.infer<typeof CaptureRecentUpdateSchema>
 export const ItemBodyUpdateSchema = Z.object({ id: Z.string().uuid(), expectedRevision: Z.number().int(), body: Z.string().max(100000) })
 export const IdsSchema = Z.array(Z.string().uuid()).min(1).max(500)
 export const CategoryNameSchema = Z.string().trim().min(1).max(60)
@@ -141,7 +150,8 @@ export type PlannerEventTiming = z.infer<typeof PlannerEventTimingSchema>
 export type Settings = z.infer<typeof SettingsSchema>
 export type SettingsUpdate = Partial<Pick<Settings, 'shortcut' | 'shortcutEnabled' | 'launchAtLogin' | 'theme' | 'monitor' | 'captureProtection' | 'protectionTestApp' | 'protectionTestDate' | 'closeToTray' | 'firstRunComplete' | 'calendarStartMinute' | 'calendarEndMinute' | 'showCalendar'>>
 export type ItemFilter = z.infer<typeof ItemFilterSchema>
-export type CaptureState = { body: string; images: CaptureImage[]; generation: number; revision: number; shortcut: string; theme: Settings['theme']; available: boolean; captureKind?: 'task'; tags?:string[]; categoryId: string | null; subcategoryId?: string | null }
+export type CaptureState = { body: string; bodyHtml?: string | null; images: CaptureImage[]; generation: number; revision: number; shortcut: string; theme: Settings['theme']; available: boolean; captureKind?: 'task'; tags?:string[]; categoryId: string | null; subcategoryId?: string | null }
+export type RecentCaptureItem = { id: string; body: string; bodyHtml?: string | null; tags: string[]; images: CaptureImage[]; revision: number; createdAt: number; updatedAt: number }
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
 export type ItemPage = { items: (ItemRecord & { meetingTitle: string | null })[]; nextCursor: { sortAt: number; id: string; priorityPosition?: number; kindRank?: number } | null; total: number }
 export type PlannerBacklogPage = { items: PlannerTask[]; nextCursor: { priorityPosition: number; id: string } | null; total: number; subcategoryCounts: Record<string, number> }
@@ -171,11 +181,13 @@ export type capturedApi = {
   }
   capture: {
     getState(): Promise<ApiResult<CaptureState>>
+    recent(): Promise<ApiResult<RecentCaptureItem[]>>
+    updateRecent(input: CaptureRecentUpdate): Promise<ApiResult<RecentCaptureItem>>
     categories(): Promise<ApiResult<Category[]>>
     subcategories(): Promise<ApiResult<Subcategory[]>>
     tags(): Promise<ApiResult<string[]>>
-    updateDraft(input: { body: string; generation: number; revision: number; categoryId: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }): Promise<ApiResult<{ revision: number }>>
-    flushBeforeQuit(input: { body: string; generation: number; revision: number; categoryId: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }): Promise<ApiResult<{ revision: number }>>
+    updateDraft(input: { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }): Promise<ApiResult<{ revision: number }>>
+    flushBeforeQuit(input: { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }): Promise<ApiResult<{ revision: number }>>
     submit(input: z.infer<typeof CaptureSubmitSchema>): Promise<ApiResult<{ id: string }>>
     addImage(input: { generation: number; dataUrl: string }): Promise<ApiResult<CaptureImage>>
     removeImage(input: { generation: number; id: string }): Promise<ApiResult<void>>

@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.1.31 - 2026-12-01
+
+- Add bold and bullet list formatting controls to Quick Capture.
+- Show the two most recently added tasks as editable cards above Quick Capture.
+- Place newly added tasks at the top of the Unsorted stack.
+- Add priority buttons on priority category header lines to move all tasks in that category at once.
+- Show a remove (`x`) button on task tags for one-click tag deletion.
+
 ## 0.1.30 - 2026-11-19
 
 - Rename the sidebar destination to All Tasks and highlight only the current page with a neutral background.

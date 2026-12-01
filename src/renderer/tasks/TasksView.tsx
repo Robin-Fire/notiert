@@ -425,6 +425,46 @@ export function TasksView({
       />
     )
   }
+  function planAllInHorizon(fromHorizon: Horizon, targetHorizon: Horizon) {
+    if (completed || fromHorizon === targetHorizon) return
+    void mutate(async () => {
+      const collected = taskItems.filter((item) => item.horizon === fromHorizon && item.completedAt === null)
+      let nextCursor = pages[fromHorizon]?.nextCursor ?? null
+      while (nextCursor) {
+        const page = resultValue(
+          await window.captured.taskWorkspace.list({
+            ...filters,
+            horizon: fromHorizon,
+            cursor: nextCursor
+          })
+        )
+        collected.push(...page.items.filter((item) => item.completedAt === null))
+        nextCursor = page.nextCursor ?? null
+      }
+      if (!collected.length) return
+      const intention = intentionFor(targetHorizon, today)
+      // Prepend in reverse order so tasks keep their relative order at the top of the target priority.
+      const moves = [...collected].reverse().map((item) => ({
+        id: item.id,
+        expectedRevision: item.revision,
+        intention,
+        today,
+        tags: item.tags
+      }))
+      for (let offset = 0; offset < moves.length; offset += 100) {
+        resultValue(await window.captured.taskWorkspace.moveMany(moves.slice(offset, offset + 100)))
+      }
+      setNotice(
+        `Moved ${collected.length} ${collected.length === 1 ? 'task' : 'tasks'} to ${horizonLabels[targetHorizon]}.`
+      )
+    })
+  }
+  function removeTag(item: TaskWorkspaceItem, tagToRemove: string) {
+    void mutate(async () => {
+      const nextTags = item.tags.filter((tag) => tag.toLocaleLowerCase() !== tagToRemove.toLocaleLowerCase())
+      resultValue(await window.captured.items.setTags({ id: item.id, tags: nextTags }))
+    })
+  }
   function quickActionsFor(item: TaskWorkspaceItem, compact = false) {
     return <TaskQuickActions item={item} busy={busy} compact={compact} onComplete={() => complete(item)} onPlan={horizon => move(item, { horizon })} tagPicker={tagPickerFor(item)} />
   }
@@ -436,6 +476,7 @@ export function TasksView({
         tagColors={tagColors}
         busy={busy}
         onPlan={(horizon) => move(item, { horizon })}
+        onRemoveTag={(tag) => removeTag(item, tag)}
         tagPicker={tagPickerFor(item)}
         onOpen={() => setDetail(item)}
         onComplete={() => complete(item)}
@@ -695,6 +736,7 @@ export function TasksView({
                         tagged={showTaggedList}
                         busy={busy}
                         reorderDisabled={loading}
+                        onRemoveTag={(tag) => removeTag(item, tag)}
                         onOpen={() => setDetail(item)}
                       />
                     ))}
@@ -720,8 +762,11 @@ export function TasksView({
                   dragging={!!dragPreview}
                   horizon={horizon}
                   count={counts[horizon]}
+                  busy={busy}
+                  completed={completed}
                   ids={taskItems.filter((item) => item.horizon === horizon).map((item) => item.id)}
                   onAdd={() => setCreate({ horizon })}
+                  onPlanAll={(target) => planAllInHorizon(horizon, target)}
                 >
                   {taskItems
                     .filter((item) => item.horizon === horizon)
@@ -732,6 +777,7 @@ export function TasksView({
                         key={item.id}
                         item={item}
                         busy={busy}
+                        onRemoveTag={(tag) => removeTag(item, tag)}
                         onOpen={() => setDetail(item)}
                         />
                     ))}
@@ -766,8 +812,30 @@ export function TasksView({
                         <b>{horizonLabels[horizon]}</b>
                         <span>{counts[horizon]}</span>
                       </button>
-                      {!(horizon === 'unplanned' && !!search ? false : isCollapsed(horizon)) &&
-                        (
+                      {!(horizon === 'unplanned' && !!search ? false : isCollapsed(horizon)) && (
+                        <>
+                          {!completed && counts[horizon] > 0 && (
+                            <div
+                              className="tasks-group-priority-buttons"
+                              role="group"
+                              aria-label={`Move all ${horizonLabels[horizon]} tasks`}
+                            >
+                              {horizons
+                                .filter((target) => target !== 'unplanned' && target !== horizon)
+                                .map((target) => (
+                                  <button
+                                    key={target}
+                                    type="button"
+                                    disabled={busy}
+                                    title={`Move all ${horizonLabels[horizon]} tasks to ${horizonLabels[target]}`}
+                                    aria-label={`Move all ${horizonLabels[horizon]} tasks to ${horizonLabels[target]}`}
+                                    onClick={() => planAllInHorizon(horizon, target)}
+                                  >
+                                    {horizonLabels[target]}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
                           <button
                             type="button"
                             aria-label={`Add task to ${horizonLabels[horizon]}`}
@@ -775,7 +843,8 @@ export function TasksView({
                           >
                             <Plus size={14} />
                           </button>
-                        )}
+                        </>
+                      )}
                     </header>
                     {!isCollapsed(horizon) && (
                       <div className="tasks-column-content">
@@ -883,22 +952,29 @@ function TaskTableGroup({
   horizon,
   dragging,
   count,
+  busy,
+  completed,
   ids,
   children,
-  onAdd
+  onAdd,
+  onPlanAll
 }: {
   horizon: Horizon
   dragging: boolean
   count: number
+  busy: boolean
+  completed: boolean
   ids: string[]
   children: React.ReactNode
   onAdd: () => void
+  onPlanAll: (target: Horizon) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `section:table:${horizon}`,
     data: { horizon },
     disabled: false
   })
+  const destinations = !completed && count > 0 ? horizons.filter((target) => target !== 'unplanned' && target !== horizon) : []
   return (
     <section
       ref={setNodeRef}
@@ -910,16 +986,34 @@ function TaskTableGroup({
         <CalendarDays size={16} />
         <b>{horizonLabels[horizon]}</b>
         <span>{count}</span>
-        {(
-          <button
-            type="button"
-            className="backlog-category-add"
-            aria-label={`Add task to ${horizonLabels[horizon]}`}
-            onClick={onAdd}
+        {destinations.length > 0 && (
+          <div
+            className="tasks-group-priority-buttons"
+            role="group"
+            aria-label={`Move all ${horizonLabels[horizon]} tasks`}
           >
-            <Plus size={15} />
-          </button>
+            {destinations.map((target) => (
+              <button
+                key={target}
+                type="button"
+                disabled={busy}
+                title={`Move all ${horizonLabels[horizon]} tasks to ${horizonLabels[target]}`}
+                aria-label={`Move all ${horizonLabels[horizon]} tasks to ${horizonLabels[target]}`}
+                onClick={() => onPlanAll(target)}
+              >
+                {horizonLabels[target]}
+              </button>
+            ))}
+          </div>
         )}
+        <button
+          type="button"
+          className="backlog-category-add"
+          aria-label={`Add task to ${horizonLabels[horizon]}`}
+          onClick={onAdd}
+        >
+          <Plus size={15} />
+        </button>
       </header>
       <table className="tasks-group-table" aria-label={`${horizonLabels[horizon]} task table`}>
         <colgroup>
@@ -959,6 +1053,7 @@ function TaskTableRow({
   reorderDisabled = false,
   item,
   busy,
+  onRemoveTag,
   onOpen
 }: {
   tagColors: Map<string, string>
@@ -969,6 +1064,7 @@ function TaskTableRow({
   backlog?: boolean
   item: TaskWorkspaceItem
   busy: boolean
+  onRemoveTag: (tag: string) => void
   onOpen: () => void
 }) {
   const canReorder = tagged || (!flatList && item.completedAt === null)
@@ -1019,6 +1115,19 @@ function TaskTableRow({
               {item.tags.map(tag => (
                 <span className="tasks-table-tag" key={tag} style={{ color: tagColors.get(tag.toLocaleLowerCase()) }}>
                   #{tag.replace(/^#+/, '')}
+                  <button
+                    type="button"
+                    className="tasks-tag-remove"
+                    disabled={busy}
+                    aria-label={`Remove tag ${tag} from ${item.body.split('\n')[0] || 'task'}`}
+                    title={`Remove #${tag.replace(/^#+/, '')}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onRemoveTag(tag)
+                    }}
+                  >
+                    <X size={10} />
+                  </button>
                 </span>
               ))}
             </span>
@@ -1056,6 +1165,7 @@ function TaskCard({
   item,
   busy,
   onPlan,
+  onRemoveTag,
   tagPicker,
   onOpen,
   onComplete
@@ -1065,6 +1175,7 @@ function TaskCard({
   busy: boolean
   tagPicker?: React.ReactNode
   onPlan?: (horizon: Horizon) => void
+  onRemoveTag: (tag: string) => void
   onOpen: () => void
   onComplete: () => void
 }) {
@@ -1102,7 +1213,24 @@ function TaskCard({
           <ImageIndicator count={item.images.length} />
           {!!item.tags.length && (
             <div className="tasks-card-tags" title={item.tags.map(tag => `#${tag}`).join(' ')}>
-              {item.tags.map(tag => <span key={tag} style={{ color: tagColors.get(tag.toLocaleLowerCase()) }}>#{tag.replace(/^#+/, '')}</span>)}
+              {item.tags.map(tag => (
+                <span className="tasks-card-tag" key={tag} style={{ color: tagColors.get(tag.toLocaleLowerCase()) }}>
+                  #{tag.replace(/^#+/, '')}
+                  <button
+                    type="button"
+                    className="tasks-tag-remove"
+                    disabled={busy}
+                    aria-label={`Remove tag ${tag} from ${item.body.split('\n')[0] || 'task'}`}
+                    title={`Remove #${tag.replace(/^#+/, '')}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onRemoveTag(tag)
+                    }}
+                  >
+                    <X size={10} />
+                  </button>
+                </span>
+              ))}
             </div>
           )}
         </div>

@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { Store } from './storage/database'
 import { SettingsStore } from './settings'
 import { CalendarHoursSchema, SettingsPatchSchema, PlannerTaskCreateSchema, PlannerTaskScheduleSchema, PlannerEventTimingSchema } from '../shared/contracts'
-import { CaptureSubmitSchema, CategoryNameSchema, CategoryUpdateSchema, CategoriesReorderSchema, TagsReorderSchema, DeletedPlannerEventSchema, IdsSchema, ItemCategorySchema, ItemFilterSchema, ItemBodyUpdateSchema, PlannerBacklogQuerySchema, PlannerBacklogReorderSchema, PlannerCompleteSchema, PlannerEventInputSchema, PlannerMoveSchema, PlannerQuerySchema, PlannerReadySchema, TagNameSchema, TagUpdateSchema } from '../shared/contracts'
+import { CaptureRecentUpdateSchema, CaptureSubmitSchema, CategoryNameSchema, CategoryUpdateSchema, CategoriesReorderSchema, TagsReorderSchema, DeletedPlannerEventSchema, IdsSchema, ItemCategorySchema, ItemFilterSchema, ItemBodyUpdateSchema, PlannerBacklogQuerySchema, PlannerBacklogReorderSchema, PlannerCompleteSchema, PlannerEventInputSchema, PlannerMoveSchema, PlannerQuerySchema, PlannerReadySchema, TagNameSchema, TagUpdateSchema } from '../shared/contracts'
 import { AppError, messageOf } from '../shared/errors'
 import { toLocalISODate } from '../shared/plannerDates'
 
@@ -331,24 +331,43 @@ function registerIpc() {
   roleHandler('capture:get-state', 'capture', () => {
     return captureState()
   })
+  roleHandler('capture:recent', 'capture', () => requireStore().recentCaptures(2))
+  roleHandler('capture:update-recent', 'capture', (_event, raw) => {
+    const input = CaptureRecentUpdateSchema.parse(raw)
+    const db = requireStore()
+    const updated = db.updateItem(input.id, input.expectedRevision, input.body, input.tags, undefined, input.images, undefined, input.bodyHtml)
+    broadcastTaxonomyChange()
+    return {
+      id: updated.id,
+      body: updated.body,
+      bodyHtml: updated.bodyHtml ?? null,
+      tags: updated.tags,
+      images: updated.images.map((image) => ({ ...image, dataUrl: db.getItemImage(image.id) })),
+      revision: updated.revision,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
+    }
+  })
   roleHandler('capture:categories', 'capture', () => requireStore().taxonomy().categories)
   roleHandler('capture:tags', 'capture', () => requireStore().listTags())
   roleHandler('capture:subcategories', 'capture', () => requireStore().taxonomy().subcategories)
   roleHandler('capture:update-draft', 'capture', (_event, raw) => {
-    const input = raw as { body: string; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
+    const input = raw as { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
     if (typeof input.body !== 'string' || [...input.body].length > 50_000 || input.body.length > 200_000 || !Number.isInteger(input.generation) || !Number.isInteger(input.revision) || (input.categoryId !== undefined && input.categoryId !== null && !/^[0-9a-f-]{36}$/i.test(input.categoryId))) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
-    const next = requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind))
+    const bodyHtml = Z.string().max(600_000).nullable().optional().parse(input.bodyHtml)
+    const next = requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), bodyHtml)
     rememberCaptureCategory(input.generation, input.revision)
     return { revision: next }
   })
   roleHandler('capture:flush-before-quit', 'capture', (_event, raw) => {
-    const input = raw as { body: string; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
+    const input = raw as { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
     if (typeof input.body !== 'string' || [...input.body].length > 50_000 || input.body.length > 100_000 || !Number.isInteger(input.generation) || input.generation < 0 || !Number.isInteger(input.revision) || input.revision < 0 || (input.categoryId !== undefined && input.categoryId !== null && !/^[0-9a-f-]{36}$/i.test(input.categoryId))) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
-    return { revision: requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind)) }
+    const bodyHtml = Z.string().max(600_000).nullable().optional().parse(input.bodyHtml)
+    return { revision: requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), bodyHtml) }
   })
   roleHandler('capture:submit', 'capture', (_event, raw) => {
     const input = CaptureSubmitSchema.parse(raw)
-    const id = requireStore().submitCapture(input.requestId, input.generation, input.body, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind))
+    const id = requireStore().submitCapture(input.requestId, input.generation, input.body, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), input.bodyHtml)
     captureCategory = { categoryId: input.categoryId ?? null, subcategoryId: input.subcategoryId ?? null }
     broadcastTaxonomyChange()
     setImmediate(() => void makeAutomaticBackup())

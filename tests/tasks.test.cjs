@@ -441,3 +441,40 @@ test('Backlog tags can be created on a capture without classifying or planning i
     assert.deepEqual(f.store.getItem(id).tags, ['New tag'])
   } finally { f.close() }
 })
+
+test('new unplanned tasks prepend to the top of the unassigned stack', () => {
+  const f = fixture()
+  try {
+    const first = f.store.submitCapture(crypto.randomUUID(), 0, 'First capture')
+    const second = f.store.submitCapture(crypto.randomUUID(), 1, 'Second capture')
+    f.store.createWorkspaceTask({ body: 'Third via dialog', categoryId: null, subcategoryId: null, tags: [], intention: intentionFor('unplanned', today) })
+    const items = list(f.store, { horizon: 'unplanned' }).items
+    assert.deepEqual(items.map(item => item.body), ['Third via dialog', 'Second capture', 'First capture'])
+    assert.equal(items[1].id, second)
+    assert.equal(items[2].id, first)
+  } finally { f.close() }
+})
+
+test('capture preserves rich text bodyHtml and returns the two most recent open tasks', () => {
+  const f = fixture()
+  try {
+    const html = '<p><strong>Bold</strong> note</p><ul><li><p>Point one</p></li></ul>'
+    f.store.updateDraft('Bold note\nPoint one', 0, 1, null, null, ['work'], 'task', html)
+    assert.equal(f.store.getCaptureDraft().bodyHtml, html)
+    const firstId = f.store.submitCapture(crypto.randomUUID(), 0, 'First note', null, null, ['one'], 'task', '<p><strong>First</strong> note</p>')
+    assert.equal(f.store.getItem(firstId).bodyHtml, '<p><strong>First</strong> note</p>')
+    assert.equal(f.store.getCaptureDraft().bodyHtml, null)
+    const secondId = f.store.submitCapture(crypto.randomUUID(), 1, 'Second note', null, null, ['two'], 'task')
+    const thirdId = f.store.submitCapture(crypto.randomUUID(), 2, 'Third note', null, null, ['three'], 'task', html)
+    const recent = f.store.recentCaptures(2)
+    assert.equal(recent.length, 2)
+    assert.deepEqual(recent.map(item => item.id), [thirdId, secondId])
+    assert.equal(recent[0].bodyHtml, html)
+    assert.deepEqual(recent[0].tags, ['three'])
+    f.store.updateItem(thirdId, recent[0].revision, 'Third edited', ['three', 'edited'], undefined, undefined, undefined, '<p><strong>Third edited</strong></p>')
+    const refreshed = f.store.recentCaptures(2)
+    assert.equal(refreshed[0].body, 'Third edited')
+    assert.equal(refreshed[0].bodyHtml, '<p><strong>Third edited</strong></p>')
+    assert.deepEqual(new Set(refreshed[0].tags), new Set(['three', 'edited']))
+  } finally { f.close() }
+})

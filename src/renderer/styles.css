@@ -174,11 +174,23 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 kbd { display: inline-grid; min-width: 19px; height: 19px; padding: 0 5px; place-items: center; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text-secondary); font: var(--type-caption)/1 var(--font-mono); }
 
 /* The capture bar remains a single calm surface floating over the active work. */
-.capture-shell { display: flex; flex-direction: column; justify-content: flex-end; width: 100%; height: 100%; padding: 6px 9px 9px; background: transparent; }
+.capture-shell { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; width: 100%; height: 100%; padding: 6px 9px 9px; background: transparent; }
+.capture-recent { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: 0 0 auto; }
+.capture-recent-card { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text); text-align: left; box-shadow: 0 2px 6px rgb(0 0 0 / 10%); transition: border-color 120ms ease, background 120ms ease; }
+.capture-recent-card:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--blue); }
+.capture-recent-card.is-editing { border-color: var(--blue); background: var(--blue-soft); }
+.capture-recent-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: var(--type-secondary); line-height: 1.4; color: var(--text); }
+.capture-recent-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--text-muted); }
+.capture-recent-tags { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capture-recent-edit { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; margin-left: auto; color: var(--text-secondary); font-size: 11px; }
+.capture-recent-card.is-editing .capture-recent-edit { color: var(--blue); font-weight: 500; }
 .capture-card { position: relative; flex: 0 1 auto; max-height: min(480px, 100%); overflow-x: hidden; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 12%); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.capture-card.is-editing { border-color: var(--blue); }
 .capture-content { display: flex; flex-direction: column; }
 .capture-header { display: flex; min-height: 42px; align-items: center; gap: 10px; padding: 7px 12px 5px 16px; }
 .capture-heading { padding-left: 10px; border-left: 1px solid var(--border); color: var(--text-secondary); font-size: var(--type-secondary); }
+.capture-edit-cancel { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-raised); color: var(--text-secondary); font-size: 11px; }
+.capture-edit-cancel:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
 .wordmark { color: #85858e; font: var(--type-secondary)/1 var(--font-mono); letter-spacing: -.04em; }
 :root[data-theme="light"] .wordmark { color: #71717a; }
 .capture-header .capture-open { margin-left: auto; }
@@ -186,7 +198,15 @@ kbd { display: inline-grid; min-width: 19px; height: 19px; padding: 0 5px; place
 .icon-button:hover { background: var(--surface-raised); color: var(--text); }
 .capture-card .icon-button { width: 28px; height: 28px; color: var(--text-muted); }
 .capture-card .icon-button:hover { background: var(--surface-raised); color: var(--text); }
-.capture-input { display: block; width: 100%; min-height: 58px; max-height: 132px; flex: 0 0 auto; resize: none; overflow: auto; border: 0; outline: 0; padding: 8px 16px 16px; background: transparent; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.capture-editor-wrap { min-width: 0; }
+.capture-rte.rte-root { --background: var(--surface); --muted: var(--surface-raised); --muted-foreground: var(--text-muted); --foreground: var(--text); --accent-foreground: var(--accent-text); --primary: var(--accent); --radius: 0px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.capture-rte.rte-root[data-variant="default"] .rte-toolbar { justify-content: flex-start; padding: 3px 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-raised); border-radius: 0; }
+.capture-rte.rte-root[data-variant="default"] .rte-control-button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--surface); }
+.capture-rte.rte-root[data-variant="default"] .ProseMirror { min-height: 62px; max-height: 160px; padding: 10px 16px 14px; overflow-y: auto; overflow-wrap: anywhere; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; outline: none; }
+.capture-rte .rte-content .ProseMirror p,
+.capture-rte .rte-content .ProseMirror ul { margin-bottom: 0; color: inherit; font-size: inherit; line-height: 1.5; }
+.capture-rte .rte-content .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--text-muted); pointer-events: none; }
+.capture-input { display: block; width: 100%; min-height: 58px; max-height: 160px; flex: 0 0 auto; resize: none; overflow: auto; border: 0; outline: 0; padding: 8px 16px 16px; background: transparent; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .capture-input::placeholder { color: var(--text-muted); opacity: 1; }
 .capture-input:focus-visible { outline: 0; }
 .capture-category-control { display: flex; max-width: calc(100% - 32px); min-height: 30px; align-items: center; gap: 7px; margin: 0 16px 8px; color: var(--text-secondary); font-size: var(--type-secondary); }

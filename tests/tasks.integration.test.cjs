@@ -1140,3 +1140,42 @@ test('sidebar restores its collapsed state and shows tags when reopened', async 
     assert.equal(sidebar().queryByRole('button', { name: 'Add tag' }), null)
   } finally { second.unmount() }
 })
+
+test('priority group header buttons move all tasks in that category and tag x removes a tag in one click', async () => {
+  browserWorkspace()
+  await window.captured.taskWorkspace.create({ body: 'First unsorted task', categoryId: null, tags: ['Work'], intention: planFor('unplanned') })
+  await window.captured.taskWorkspace.create({ body: 'Second unsorted task', categoryId: null, tags: ['Work', 'urgent'], intention: planFor('unplanned') })
+  const app = render(React.createElement(TaskApp))
+  try {
+    await screen.findByRole('button', { name: 'Second unsorted task' })
+    // Switch to table layout to test group header bulk priority buttons and row tag x buttons.
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    const unsortedSection = await screen.findByRole('region', { name: 'Unsorted tasks' })
+    const groupButtons = within(unsortedSection).getByRole('group', { name: 'Move all Unsorted tasks' })
+    assert.ok(within(groupButtons).getByRole('button', { name: 'Move all Unsorted tasks to Now' }))
+    assert.ok(within(groupButtons).getByRole('button', { name: 'Move all Unsorted tasks to Next' }))
+    assert.ok(within(groupButtons).getByRole('button', { name: 'Move all Unsorted tasks to Soon' }))
+    assert.ok(within(groupButtons).getByRole('button', { name: 'Move all Unsorted tasks to Later' }))
+
+    // One-click remove tag via x icon on the task row.
+    const removeUrgent = unsortedSection.querySelector('button[aria-label="Remove tag urgent from Second unsorted task"]')
+    assert.ok(removeUrgent, 'Expected remove tag button for urgent')
+    fireEvent.click(removeUrgent)
+    await waitFor(() => {
+      assert.ok(document.querySelector('button[aria-label="Remove tag urgent from Second unsorted task"]') === null)
+    })
+    assert.ok(document.querySelector('button[aria-label="Remove tag Work from Second unsorted task"]'))
+
+    // Click bulk "Now" button on Unsorted header -> moves all Unsorted tasks to Now.
+    const bulkNow = document.querySelector('button[aria-label="Move all Unsorted tasks to Now"]')
+    assert.ok(bulkNow, 'Expected bulk Now button')
+    fireEvent.click(bulkNow)
+    await waitFor(() => {
+      assert.ok(document.querySelector('section[aria-label="Unsorted tasks"]') === null)
+    })
+    const nowSection = document.querySelector('section[aria-label="Now tasks"]')
+    assert.ok(nowSection)
+    assert.ok(within(nowSection).getByRole('button', { name: 'First unsorted task' }))
+    assert.ok(within(nowSection).getByRole('button', { name: 'Second unsorted task' }))
+  } finally { app.unmount() }
+})

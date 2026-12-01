@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { AppError } from '../../shared/errors'
 import { meetingOccurrences } from '../../shared/meetingRecurrence'
-import type { CaptureImage, Category, DeletedPlannerEvent, ImageRef, ItemRecord, ItemFilter, ItemPage, PlannerEvent, PlannerEventInput, PlannerTask, PlannerBacklogSummary, Subcategory, MigrationReview, TagRecord } from '../../shared/contracts'
+import type { CaptureImage, Category, DeletedPlannerEvent, ImageRef, ItemRecord, ItemFilter, ItemPage, PlannerEvent, PlannerEventInput, PlannerTask, PlannerBacklogSummary, RecentCaptureItem, Subcategory, MigrationReview, TagRecord } from '../../shared/contracts'
 import { eventOverlapsLocalDay, localDateBounds } from '../../shared/plannerDates'
 import { PlannerTaskCreateSchema, PlannerTaskScheduleSchema, PlannerEventTimingSchema, type PlannerTaskCreate, type PlannerTaskSchedule, type PlannerEventTiming } from '../../shared/contracts'
 import { placementFields, validLocalDate } from '../../shared/calendarSchedule'
@@ -230,12 +230,30 @@ export class Store {
     this.changeSequence++
   }
 
+  private prependUnplannedTask(id: string) {
+    const rows = this.db.prepare("SELECT i.note_id AS id,i.position FROM task_intentions i JOIN notes n ON n.id=i.note_id WHERE n.kind='task' AND n.task_status='open' AND n.deleted_at IS NULL AND i.kind='unplanned' AND i.note_id<>? ORDER BY i.position,i.note_id").all(id) as { id: string; position: number }[]
+    this.db.prepare('INSERT OR REPLACE INTO task_intentions VALUES(?,?,?,?)').run(id, 'unplanned', null, 0)
+    const now = Date.now()
+    rows.forEach((row, index) => {
+      const position = index + 1
+      if (row.position !== position) {
+        this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?').run(position, row.id)
+        this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?').run(now, row.id)
+      }
+    })
+  }
+
   createWorkspaceTask({ intention, ...input }: TaskWorkspaceCreate) {
     const sequence = this.changeSequence
     try {
       this.db.transaction(() => {
         const task = this.createPlannerTask({ ...input, placement: { kind: 'backlog' } })
-        this.moveWorkspace({ id: task.id, expectedRevision: task.revision, intention, today: toLocalISODate(new Date()), beforeId: null })
+        const today = toLocalISODate(new Date())
+        if (horizonOf(intention, today) === 'unplanned') {
+          this.prependUnplannedTask(task.id)
+        } else {
+          this.moveWorkspace({ id: task.id, expectedRevision: task.revision, intention, today, beforeId: null })
+        }
       })()
     } catch (error) {
       this.changeSequence = sequence
@@ -248,10 +266,12 @@ export class Store {
     const rows = this.db.prepare('SELECT id,mime_type,data FROM capture_draft_images ORDER BY position').all() as { id: string; mime_type: ImageRef['mimeType']; data: Buffer }[]
     const tagRow=this.db.prepare("SELECT value FROM app_state WHERE key='capture-tags'").get() as {value:string}|undefined
     const tagState=tagRow?JSON.parse(tagRow.value) as {generation:number;tags:string[]}:null
-    return { ...draft, captureKind: 'task' as const, tags:tagState?.generation===draft.generation?tagState.tags:[], images: rows.map((row): CaptureImage => ({ id: row.id, mimeType: row.mime_type, dataUrl: `data:${row.mime_type};base64,${row.data.toString('base64')}` })) }
+    const htmlRow=this.db.prepare("SELECT value FROM app_state WHERE key='capture-body-html'").get() as {value:string}|undefined
+    const htmlState=htmlRow?JSON.parse(htmlRow.value) as {generation:number;bodyHtml:string|null}:null
+    return { ...draft, bodyHtml: htmlState?.generation===draft.generation ? htmlState.bodyHtml : null, captureKind: 'task' as const, tags:tagState?.generation===draft.generation?tagState.tags:[], images: rows.map((row): CaptureImage => ({ id: row.id, mimeType: row.mime_type, dataUrl: `data:${row.mime_type};base64,${row.data.toString('base64')}` })) }
   }
 
-  updateDraft(body: string, generation: number, revision: number, categoryId: string | null = null, requestedSubcategoryId?: string | null, tags?:string[], captureKind?: 'inbox' | 'task' | 'note') {
+  updateDraft(body: string, generation: number, revision: number, categoryId: string | null = null, requestedSubcategoryId?: string | null, tags?:string[], captureKind?: 'inbox' | 'task' | 'note', bodyHtml?: string | null) {
     const current = this.db.prepare("SELECT generation,revision,category_id AS categoryId,subcategory_id AS subcategoryId FROM drafts WHERE key='capture'").get() as { generation: number; revision: number; categoryId:string|null;subcategoryId:string|null }
     if (generation < current.generation || (generation === current.generation && revision < current.revision)) return current.revision
     if (categoryId && !this.db.prepare('SELECT id FROM categories WHERE id=?').get(categoryId)) throw new AppError('CATEGORY_MISSING', 'That category no longer exists.')
@@ -262,6 +282,7 @@ export class Store {
       this.db.prepare("UPDATE drafts SET body=?,category_id=?,subcategory_id=?,generation=?,revision=?,updated_at=? WHERE key='capture'").run(body,categoryId,subcategoryId,generation,nextRevision,Date.now())
       if(captureKind!==undefined)this.db.prepare("UPDATE drafts SET capture_kind=? WHERE key='capture'").run(captureKind)
       if(tags!==undefined)this.db.prepare("INSERT OR REPLACE INTO app_state VALUES('capture-tags',?)").run(JSON.stringify({generation,tags:normalizeTags(tags)}))
+      if(bodyHtml!==undefined)this.db.prepare("INSERT OR REPLACE INTO app_state VALUES('capture-body-html',?)").run(JSON.stringify({generation,bodyHtml:bodyHtml??null}))
     })()
     return nextRevision
   }
@@ -296,7 +317,24 @@ export class Store {
     return `data:${row.mime_type};base64,${row.data.toString('base64')}`
   }
 
-  submitCapture(requestId: string, generation: number, body: string, categoryId: string | null = null, requestedSubcategoryId?: string | null, requestedTags?:string[], captureKind?: 'inbox' | 'task' | 'note') {
+  recentCaptures(limit = 2): RecentCaptureItem[] {
+    const rows = this.db.prepare(`SELECT ${ITEM_PROJECTION} ${ITEM_FROM} WHERE n.deleted_at IS NULL AND n.kind='task' AND n.task_status='open' ORDER BY n.created_at DESC,n.id DESC LIMIT ?`).all(limit) as ItemRow[]
+    return rows.map((row) => {
+      const item = itemFrom(row)
+      return {
+        id: item.id,
+        body: item.body,
+        bodyHtml: item.bodyHtml ?? null,
+        tags: item.tags,
+        images: item.images.map((image) => ({ ...image, dataUrl: this.getItemImage(image.id) })),
+        revision: item.revision,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      }
+    })
+  }
+
+  submitCapture(requestId: string, generation: number, body: string, categoryId: string | null = null, requestedSubcategoryId?: string | null, requestedTags?:string[], captureKind?: 'inbox' | 'task' | 'note', bodyHtml?: string | null) {
     const existing = this.db.prepare('SELECT id FROM notes WHERE capture_request_id=?').get(requestId) as { id: string } | undefined
     if (existing) return existing.id
     const selectedKind = captureKind ?? 'task'
@@ -312,16 +350,20 @@ export class Store {
     const now = Date.now()
     const id = randomUUID()
     const commit = this.db.transaction(() => {
-      this.db.prepare("INSERT INTO notes(id,capture_request_id,body,meeting_id,created_at,updated_at,revision,kind,project_id,subcategory_id) VALUES(?,?,?,NULL,?,?,1,'inbox',?,?)")
-        .run(id, requestId, body.replace(/\r\n?/g, '\n'), now, now, categoryId, subcategoryId)
+      this.db.prepare("INSERT INTO notes(id,capture_request_id,body,body_html,meeting_id,created_at,updated_at,revision,kind,project_id,subcategory_id) VALUES(?,?,?,?,NULL,?,?,1,'inbox',?,?)")
+        .run(id, requestId, body.replace(/\r\n?/g, '\n'), bodyHtml ?? null, now, now, categoryId, subcategoryId)
       if (generation === current.generation) {
         this.db.prepare('INSERT INTO item_images(id,note_id,position,mime_type,data) SELECT id,?,position,mime_type,data FROM capture_draft_images').run(id)
         this.db.prepare('DELETE FROM capture_draft_images').run()
       }
       this.db.prepare("UPDATE drafts SET body='',capture_kind='task',category_id=NULL,subcategory_id=NULL,generation=?,revision=0,updated_at=? WHERE key='capture' AND generation<=?").run(generation + 1, now, generation)
+      this.db.prepare("DELETE FROM app_state WHERE key='capture-body-html'").run()
       this.replaceItemTags(id,tags)
       this.syncSearch(id)
-      if(selectedKind!=='inbox')this.classifyItem(id,selectedKind,tags,categoryId,subcategoryId)
+      if(selectedKind!=='inbox'){
+        this.classifyItem(id,selectedKind,tags,categoryId,subcategoryId)
+        if(selectedKind==='task')this.prependUnplannedTask(id)
+      }
     })
     commit()
     this.changeSequence++

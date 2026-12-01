@@ -4,6 +4,8 @@ import type { capturedApi } from '../shared/contracts'
 const capture: Pick<capturedApi, 'capture'> & { windows: Omit<capturedApi['windows'], 'onView' | 'ready'> } = {
   capture: {
     getState: () => ipcRenderer.invoke('capture:get-state'),
+    recent: () => ipcRenderer.invoke('capture:recent'),
+    updateRecent: (input) => ipcRenderer.invoke('capture:update-recent', input),
     tags: () => ipcRenderer.invoke('capture:tags'),
     subcategories: () => ipcRenderer.invoke('capture:subcategories'),
   categories: () => ipcRenderer.invoke('capture:categories'),

@@ -98,11 +98,11 @@ app.whenReady().then(async () => {
   fs.writeFileSync(path.join(visualOutput, 'quick-capture-no-gap.png'), (await capture.webContents.capturePage(card)).toPNG())
   capture.webContents.insertText('Capture smoke test')
   await wait(400)
-  const before = await capture.webContents.executeJavaScript("({ text: document.querySelector('.capture-input').value, disabled: document.querySelector('.capture-submit')?.disabled, error: document.querySelector('.capture-alert')?.innerText })")
+  const before = await capture.webContents.executeJavaScript("({ text: document.querySelector('.capture-input').textContent, disabled: document.querySelector('.capture-submit')?.disabled, error: document.querySelector('.capture-alert')?.innerText })")
   if (before.text !== 'Capture smoke test' || before.disabled) throw new Error(`Capture entry failed: ${JSON.stringify(before)}`)
   await capture.webContents.executeJavaScript("document.querySelector('.capture-submit').click()")
   await wait(500)
-  const after = await capture.webContents.executeJavaScript("({ text: document.querySelector('.capture-input').value, error: document.querySelector('.capture-alert')?.innerText })")
+  const after = await capture.webContents.executeJavaScript("({ text: document.querySelector('.capture-input').textContent, error: document.querySelector('.capture-alert')?.innerText })")
   const Database = require('better-sqlite3')
   const db = new Database(path.join(profile, 'captured.sqlite'), { readonly: true })
   const count = db.prepare("SELECT count(*) AS count FROM notes WHERE kind='task' AND body='Capture smoke test'").get().count
