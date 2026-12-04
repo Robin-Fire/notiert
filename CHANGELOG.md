@@ -1,5 +1,10 @@
 # Release notes
 
+## 0.1.32 - 2026-12-04
+
+- Replace the Quick Capture title bar with a single top bar combining formatting controls, expand, and close actions.
+- Give the Quick Capture task editor more vertical space and update its placeholder to "Capture a task...".
+
 ## 0.1.31 - 2026-12-01
 
 - Add bold and bullet list formatting controls to Quick Capture.

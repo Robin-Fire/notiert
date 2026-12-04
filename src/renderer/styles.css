@@ -187,26 +187,25 @@ kbd { display: inline-grid; min-width: 19px; height: 19px; padding: 0 5px; place
 .capture-card { position: relative; flex: 0 1 auto; max-height: min(480px, 100%); overflow-x: hidden; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 12%); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .capture-card.is-editing { border-color: var(--blue); }
 .capture-content { display: flex; flex-direction: column; }
-.capture-header { display: flex; min-height: 42px; align-items: center; gap: 10px; padding: 7px 12px 5px 16px; }
-.capture-heading { padding-left: 10px; border-left: 1px solid var(--border); color: var(--text-secondary); font-size: var(--type-secondary); }
-.capture-edit-cancel { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-raised); color: var(--text-secondary); font-size: 11px; }
+.capture-topbar { display: flex; min-height: 38px; align-items: center; gap: 8px; padding: 3px 10px 3px 12px; border-bottom: 1px solid var(--border); background: var(--surface-raised); }
+.capture-edit-status { display: flex; align-items: center; gap: 8px; padding-left: 8px; border-left: 1px solid var(--border); }
+.capture-edit-label { color: var(--text-secondary); font-size: var(--type-secondary); }
+.capture-edit-cancel { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text-secondary); font-size: 11px; }
 .capture-edit-cancel:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
-.wordmark { color: #85858e; font: var(--type-secondary)/1 var(--font-mono); letter-spacing: -.04em; }
-:root[data-theme="light"] .wordmark { color: #71717a; }
-.capture-header .capture-open { margin-left: auto; }
+.capture-topbar-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .icon-button { display: inline-grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); transition: background 100ms ease, color 100ms ease; }
 .icon-button:hover { background: var(--surface-raised); color: var(--text); }
 .capture-card .icon-button { width: 28px; height: 28px; color: var(--text-muted); }
-.capture-card .icon-button:hover { background: var(--surface-raised); color: var(--text); }
+.capture-card .icon-button:hover { background: var(--surface); color: var(--text); }
 .capture-editor-wrap { min-width: 0; }
 .capture-rte.rte-root { --background: var(--surface); --muted: var(--surface-raised); --muted-foreground: var(--text-muted); --foreground: var(--text); --accent-foreground: var(--accent-text); --primary: var(--accent); --radius: 0px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.capture-rte.rte-root[data-variant="default"] .rte-toolbar { justify-content: flex-start; padding: 3px 12px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-raised); border-radius: 0; }
+.capture-rte.rte-root[data-variant="default"] .rte-toolbar { justify-content: flex-start; padding: 0; border: 0; background: transparent; border-radius: 0; mask-image: none; }
 .capture-rte.rte-root[data-variant="default"] .rte-control-button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--surface); }
-.capture-rte.rte-root[data-variant="default"] .ProseMirror { min-height: 62px; max-height: 160px; padding: 10px 16px 14px; overflow-y: auto; overflow-wrap: anywhere; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; outline: none; }
+.capture-rte.rte-root[data-variant="default"] .ProseMirror { min-height: 104px; max-height: 220px; padding: 12px 16px 14px; overflow-y: auto; overflow-wrap: anywhere; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; outline: none; }
 .capture-rte .rte-content .ProseMirror p,
 .capture-rte .rte-content .ProseMirror ul { margin-bottom: 0; color: inherit; font-size: inherit; line-height: 1.5; }
 .capture-rte .rte-content .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--text-muted); pointer-events: none; }
-.capture-input { display: block; width: 100%; min-height: 58px; max-height: 160px; flex: 0 0 auto; resize: none; overflow: auto; border: 0; outline: 0; padding: 8px 16px 16px; background: transparent; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.capture-input { display: block; width: 100%; min-height: 104px; max-height: 220px; flex: 0 0 auto; resize: none; overflow: auto; border: 0; outline: 0; padding: 12px 16px 14px; background: transparent; color: inherit; font: 400 16px/24px var(--font-sans); caret-color: var(--blue); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .capture-input::placeholder { color: var(--text-muted); opacity: 1; }
 .capture-input:focus-visible { outline: 0; }
 .capture-category-control { display: flex; max-width: calc(100% - 32px); min-height: 30px; align-items: center; gap: 7px; margin: 0 16px 8px; color: var(--text-secondary); font-size: var(--type-secondary); }

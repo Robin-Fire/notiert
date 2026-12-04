@@ -30,7 +30,7 @@ const captureExtensions = [
     underline: false
   }),
   Placeholder.configure({
-    placeholder: 'Capture a thought…'
+    placeholder: 'Capture a task...'
   })
 ]
 
@@ -526,7 +526,7 @@ export function Capture() {
   return (
     <main
       className="capture-shell"
-      aria-label="Capture a thought"
+      aria-label="Capture a task"
       onPointerDown={(event) => {
         if (event.target === event.currentTarget)
           void flushDraft().finally(() => window.captured.capture.dismiss('blur'))
@@ -565,44 +565,49 @@ export function Capture() {
       )}
       <div className={`capture-card ${editingTask ? 'is-editing' : ''}`}>
         <div className="capture-content">
-          <header className="capture-header">
-            <span className="wordmark">captured</span>
-            <span className="capture-heading">{editingTask ? 'Editing recent task' : 'Quick capture'}</span>
-            {editingTask && (
-              <button
-                type="button"
-                className="capture-edit-cancel"
-                disabled={saving}
-                onClick={exitEditMode}
-              >
-                New task
-              </button>
-            )}
-            <button
-              className="icon-button capture-open"
-              title="Open tasks"
-              aria-label="Open tasks"
-              onClick={() => window.captured.windows.openTasks()}
-            >
-              <ArrowUpRight size={15} />
-            </button>
-            <button
-              className="icon-button capture-close"
-              title="Close capture (Esc)"
-              aria-label="Close capture"
-              onClick={() => void flushDraft().finally(() => window.captured.capture.dismiss('escape'))}
-            >
-              <X size={15} />
-            </button>
-          </header>
           <div className="capture-editor-wrap" onPasteCapture={saving ? undefined : onPasteCapture}>
             <RichTextEditor editor={editor} className="capture-rte" editable={!saving}>
-              <RichTextEditor.Toolbar>
-                <RichTextEditor.ControlsGroup>
-                  <RichTextEditor.Bold />
-                  <RichTextEditor.BulletList />
-                </RichTextEditor.ControlsGroup>
-              </RichTextEditor.Toolbar>
+              <div className="capture-topbar">
+                <RichTextEditor.Toolbar>
+                  <RichTextEditor.ControlsGroup>
+                    <RichTextEditor.Bold />
+                    <RichTextEditor.BulletList />
+                  </RichTextEditor.ControlsGroup>
+                </RichTextEditor.Toolbar>
+                {editingTask && (
+                  <div className="capture-edit-status">
+                    <span className="capture-edit-label">Editing recent task</span>
+                    <button
+                      type="button"
+                      className="capture-edit-cancel"
+                      disabled={saving}
+                      onClick={exitEditMode}
+                    >
+                      New task
+                    </button>
+                  </div>
+                )}
+                <div className="capture-topbar-actions">
+                  <button
+                    type="button"
+                    className="icon-button capture-open"
+                    title="Open tasks"
+                    aria-label="Open tasks"
+                    onClick={() => window.captured.windows.openTasks()}
+                  >
+                    <ArrowUpRight size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button capture-close"
+                    title="Close capture (Esc)"
+                    aria-label="Close capture"
+                    onClick={() => void flushDraft().finally(() => window.captured.capture.dismiss('escape'))}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
               <RichTextEditor.Content />
             </RichTextEditor>
           </div>
