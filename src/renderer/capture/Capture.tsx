@@ -1,8 +1,13 @@
 import { TaskTagPicker } from '../components/TaskTagPicker'
 import { RichTextEditor } from '@editorcn/editor'
 import { useEditor, type Editor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
+import {
+  baseTaskEditorExtensions,
+  editorContentFrom,
+  extractTaskDescription,
+  isTaskDescriptionTooLong,
+} from '../components/taskEditorUtils'
 import '@editorcn/editor/style.css'
 import '../components/task-description.css'
 import {
@@ -17,44 +22,11 @@ import { AlertCircle, ArrowUpRight, Copy, CornerDownLeft, Pencil, RotateCcw, X }
 import type { CaptureImage, CaptureState, ImageRef, RecentCaptureItem } from '../../shared/contracts'
 
 const captureExtensions = [
-  StarterKit.configure({
-    blockquote: false,
-    code: false,
-    codeBlock: false,
-    heading: false,
-    horizontalRule: false,
-    italic: false,
-    link: false,
-    orderedList: false,
-    strike: false,
-    underline: false
-  }),
+  ...baseTaskEditorExtensions,
   Placeholder.configure({
     placeholder: 'Capture a task...'
   })
 ]
-
-function editorContentFrom(body: string, bodyHtml?: string | null) {
-  if (bodyHtml) return bodyHtml
-  return {
-    type: 'doc',
-    content: body.split(/\r\n?|\n/).map((line) => ({
-      type: 'paragraph',
-      content: line ? [{ type: 'text', text: line }] : []
-    }))
-  }
-}
-
-function extractDescription(editor: Editor): { body: string; bodyHtml: string | null } {
-  const { doc } = editor.state
-  const formatted =
-    doc.rangeHasMark(0, doc.content.size, editor.schema.marks.bold!) ||
-    doc.content.content.some((node) => node.type.name === 'bulletList')
-  return {
-    body: doc.textBetween(0, doc.content.size, '\n', '\n'),
-    bodyHtml: formatted ? editor.getHTML() : null
-  }
-}
 
 export function Capture() {
   const [state, setState] = useState<CaptureState>({
@@ -173,8 +145,8 @@ export function Capture() {
     },
     onUpdate: ({ editor: ed, transaction }) => {
       if (!transaction.docChanged || syncingEditorRef.current) return
-      const next = extractDescription(ed)
-      if ([...next.body].length > 50_000 || (next.bodyHtml?.length ?? 0) > 600_000) {
+      const next = extractTaskDescription(ed)
+      if (isTaskDescriptionTooLong(next)) {
         setTooLong(true)
         return
       }

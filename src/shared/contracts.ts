@@ -119,6 +119,19 @@ export const ItemFilterSchema = Z.object({
   includeCompleted: Z.boolean().default(false),
   cursor: Z.object({ sortAt: Z.number(), id: Z.string(), priorityPosition: Z.number().int().nonnegative().optional(), kindRank: Z.number().int().min(0).max(2).optional() }).optional(), limit: Z.number().int().min(1).max(100).default(50),
 })
+export const CaptureDraftUpdateSchema = Z.object({
+  body: Z.string().max(200_000).refine((value) => [...value].length <= 50_000, 'This draft is too large.'),
+  bodyHtml: BodyHtmlSchema,
+  generation: Z.number().int().nonnegative(),
+  revision: Z.number().int().nonnegative(),
+  categoryId: Z.string().uuid().nullable().optional(),
+  subcategoryId: Z.string().uuid().nullable().optional(),
+  tags: Z.array(Z.string().trim().min(1).max(40)).max(20).optional(),
+  captureKind: Z.literal('task').optional(),
+})
+export const CaptureAddImageSchema = Z.object({ generation: Z.number().int(), dataUrl: Z.string() })
+export const CaptureRemoveImageSchema = Z.object({ generation: Z.number().int(), id: Z.string() })
+export const CaptureDismissReasonSchema = Z.enum(['escape', 'blur', 'saved'])
 export const CaptureSubmitSchema = Z.object({ requestId: Z.string().uuid(), generation: Z.number().int().nonnegative(), body: Z.string().max(100000), bodyHtml: BodyHtmlSchema, tags:Z.array(Z.string().max(40)).max(20).optional(), categoryId: Z.string().uuid().nullable().optional(), subcategoryId: Z.string().uuid().nullable().optional(), captureKind: Z.literal('task').optional() })
 export const CaptureRecentUpdateSchema = Z.object({
   id: Z.string().uuid(),
@@ -137,6 +150,14 @@ export const TagUpdateSchema = Z.object({ id: Z.string().uuid(), categoryId: Z.s
 export const CategoryUpdateSchema = Z.object({ id: Z.string().uuid(), name: CategoryNameSchema, color: Z.string().regex(/^#[0-9a-f]{6}$/i).optional() })
 export const CategoriesReorderSchema = Z.object({ ids: Z.array(Z.string().uuid()).max(1000) })
 export const TagsReorderSchema = Z.object({ categoryId: Z.string().uuid().nullable(), ids: Z.array(Z.string().uuid()).max(1000) })
+export const SubcategoryCreateSchema = Z.object({ name: TagNameSchema, categoryId: Z.string().uuid() })
+export const SubcategoryUpdateSchema = Z.object({ id: Z.string().uuid(), name: TagNameSchema, color: Z.string().regex(/^#[0-9a-f]{6}$/i) })
+export const SubcategoriesReorderSchema = Z.object({ categoryId: Z.string().uuid(), ids: IdsSchema })
+export const MigrationReviewResolveSchema = Z.object({ id: Z.string().uuid(), expectedRevision: Z.number().int().nonnegative(), subcategoryId: Z.string().uuid().nullable(), categoryId: Z.string().uuid().nullable().optional() })
+export const ItemTagsUpdateSchema = Z.object({ id: Z.string(), tags: Z.array(Z.string().max(80)).max(20) })
+export const CopyImageDataUrlSchema = Z.string().max(7_000_000).regex(/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/)
+export const DataExportSchema = Z.object({ format: Z.enum(['txt', 'md']), scope: Z.enum(['selected', 'all', 'full']), ids: Z.array(Z.string()).optional() })
+export const OpenCaptureContextSchema = Z.object({ categoryId: Z.string().uuid().nullable(), subcategoryId: Z.string().uuid().nullable().optional(), tags: Z.array(TagNameSchema).max(20).optional() })
 
 export type ItemRecord = z.infer<typeof ItemRecordSchema>
 export type PlannerEvent = z.infer<typeof PlannerEventSchema>

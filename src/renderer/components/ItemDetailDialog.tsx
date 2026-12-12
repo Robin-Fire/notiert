@@ -8,6 +8,7 @@ import type { ItemRecord, PlannerTask } from '../../shared/contracts'
 import { collectTags, TagEditor } from '../components/TagEditor'
 import { useImagePaste } from '../components/useImagePaste'
 import { TaskDescriptionField, TaskDescriptionImages, type TaskDescription } from './TaskDescriptionField'
+import { isTaskDescriptionTooLong } from './taskEditorUtils'
 import { DEFAULT_DURATION, localDateTime } from '../../shared/calendarSchedule'
 import { toLocalISODate } from '../../shared/plannerDates'
 import type { TaskPlacement } from '../../shared/contracts'
@@ -99,7 +100,6 @@ export function ItemDetailDialog({
       }
       layer = layer.parentElement
     }
-    dialogRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
     return () => {
       background.forEach(({ element, inert }) => {
         element.inert = inert
@@ -140,7 +140,7 @@ export function ItemDetailDialog({
 
   async function save() {
     if (busy || imageEdit.isPending()) return
-    if (description.body.length > 50_000 || (description.bodyHtml?.length ?? 0) > 600_000) {
+    if (isTaskDescriptionTooLong(description)) {
       setError('Shorten the task description before saving.')
       return
     }

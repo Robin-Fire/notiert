@@ -1,27 +1,17 @@
 import { RichTextEditor } from '@editorcn/editor'
 import { useEditor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import { ItemImages } from './ItemImages'
 import type { useImagePaste } from './useImagePaste'
+import {
+  baseTaskEditorExtensions,
+  editorContentFrom,
+  extractTaskDescription,
+  type TaskDescription,
+} from './taskEditorUtils'
 import '@editorcn/editor/style.css'
 import './task-description.css'
 
-export type TaskDescription = { body: string; bodyHtml?: string | null }
-
-const extensions = [
-  StarterKit.configure({
-    blockquote: false,
-    code: false,
-    codeBlock: false,
-    heading: false,
-    horizontalRule: false,
-    italic: false,
-    link: false,
-    orderedList: false,
-    strike: false,
-    underline: false
-  })
-]
+export type { TaskDescription }
 
 export function TaskDescriptionField({ label, accessibleName, value, onChange, images, disabled }: {
   label: string
@@ -32,14 +22,8 @@ export function TaskDescriptionField({ label, accessibleName, value, onChange, i
   disabled: boolean
 }) {
   const editor = useEditor({
-    extensions,
-    content: value.bodyHtml ?? {
-      type: 'doc',
-      content: value.body.split(/\r\n?|\n/).map((line) => ({
-        type: 'paragraph',
-        content: line ? [{ type: 'text', text: line }] : []
-      }))
-    },
+    extensions: baseTaskEditorExtensions,
+    content: editorContentFrom(value.body, value.bodyHtml),
     parseOptions: { preserveWhitespace: 'full' },
     autofocus: 'start',
     shouldRerenderOnTransaction: false,
@@ -52,14 +36,7 @@ export function TaskDescriptionField({ label, accessibleName, value, onChange, i
     },
     onUpdate: ({ editor, transaction }) => {
       if (!transaction.docChanged) return
-      const { doc } = editor.state
-      // Cards and search use plain text. Store editor markup only when it carries formatting.
-      const formatted = doc.rangeHasMark(0, doc.content.size, editor.schema.marks.bold!)
-        || doc.content.content.some((node) => node.type.name === 'bulletList')
-      onChange({
-        body: doc.textBetween(0, doc.content.size, '\n', '\n'),
-        bodyHtml: formatted ? editor.getHTML() : null
-      })
+      onChange(extractTaskDescription(editor))
     }
   })
 

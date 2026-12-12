@@ -155,10 +155,15 @@ export class Store {
     try {
       this.db.transaction(() => {
         if (!inputs.length || inputs.length > 100 || new Set(inputs.map(input => input.id)).size !== inputs.length) throw new AppError('INVALID_INPUT', 'Select up to 100 distinct items.')
+        const selectRevision = this.db.prepare('SELECT revision FROM notes WHERE id=?')
         for (const input of inputs) {
-          if (this.getItem(input.id)?.revision !== input.expectedRevision) throw new AppError('STALE_REVISION', 'An item changed. Refresh before planning these items.')
+          const row = selectRevision.get(input.id) as { revision: number } | undefined
+          if (row?.revision !== input.expectedRevision) throw new AppError('STALE_REVISION', 'An item changed. Refresh before planning these items.')
         }
-        for (const input of inputs) this.moveWorkspace({ ...input, expectedRevision: this.getItem(input.id)!.revision })
+        for (const input of inputs) {
+          const row = selectRevision.get(input.id) as { revision: number }
+          this.moveWorkspace({ ...input, expectedRevision: row.revision })
+        }
       })()
       this.changeSequence = sequence + 1
     } catch (error) { this.changeSequence = sequence; throw error }
@@ -194,7 +199,10 @@ export class Store {
         if (input.beforeId) { index = destination.findIndex(row => row.id === input.beforeId); if (index < 0) throw new AppError('STALE_TARGET', 'The destination changed. Refresh before moving.') }
         destination.splice(index, 0, { ...input.intention, id: item.id })
         this.db.prepare('INSERT OR REPLACE INTO task_intentions VALUES(?,?,?,?)').run(item.id, input.intention.kind, input.intention.targetDate, index)
-        destination.forEach((row, position) => { if (row.id !== item.id && row.position !== position) { this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?').run(position, row.id); this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?').run(Date.now(), row.id) } })
+        const updatePosition = this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?')
+        const bumpRevision = this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?')
+        const now = Date.now()
+        destination.forEach((row, position) => { if (row.id !== item.id && row.position !== position) { updatePosition.run(position, row.id); bumpRevision.run(now, row.id) } })
       }
       snapshot.expectedRevision = this.getItem(item.id)!.revision
       return snapshot
@@ -223,7 +231,10 @@ export class Store {
         const index = next >= 0 ? next : input.beforeId === null ? destination.length : Math.min(input.intention.position, destination.length)
         destination.splice(index, 0, { ...input.intention, id: item.id })
         this.db.prepare('INSERT OR REPLACE INTO task_intentions VALUES(?,?,?,?)').run(item.id, input.intention.kind, input.intention.targetDate, index)
-        destination.forEach((row, position) => { if (row.id !== item.id && row.position !== position) { this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?').run(position, row.id); this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?').run(Date.now(), row.id) } })
+        const updatePosition = this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?')
+        const bumpRevision = this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?')
+        const now = Date.now()
+        destination.forEach((row, position) => { if (row.id !== item.id && row.position !== position) { updatePosition.run(position, row.id); bumpRevision.run(now, row.id) } })
       }
       else this.db.prepare('DELETE FROM task_intentions WHERE note_id=?').run(item.id)
     })()
@@ -233,12 +244,14 @@ export class Store {
   private prependUnplannedTask(id: string) {
     const rows = this.db.prepare("SELECT i.note_id AS id,i.position FROM task_intentions i JOIN notes n ON n.id=i.note_id WHERE n.kind='task' AND n.task_status='open' AND n.deleted_at IS NULL AND i.kind='unplanned' AND i.note_id<>? ORDER BY i.position,i.note_id").all(id) as { id: string; position: number }[]
     this.db.prepare('INSERT OR REPLACE INTO task_intentions VALUES(?,?,?,?)').run(id, 'unplanned', null, 0)
+    const updatePosition = this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?')
+    const bumpRevision = this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?')
     const now = Date.now()
     rows.forEach((row, index) => {
       const position = index + 1
       if (row.position !== position) {
-        this.db.prepare('UPDATE task_intentions SET position=? WHERE note_id=?').run(position, row.id)
-        this.db.prepare('UPDATE notes SET revision=revision+1,updated_at=? WHERE id=?').run(now, row.id)
+        updatePosition.run(position, row.id)
+        bumpRevision.run(now, row.id)
       }
     })
   }
@@ -479,9 +492,13 @@ export class Store {
   deleteCategory(id: string) {
     const remove = this.db.transaction(() => {
       if (!this.db.prepare('SELECT id FROM categories WHERE id=?').get(id)) throw new AppError('CATEGORY_MISSING', 'That category no longer exists.')
-      const items=this.db.prepare('SELECT id FROM notes WHERE project_id=? ORDER BY backlog_position,id').all(id) as {id:string}[]
-      for(const item of items){const note=this.getItem(item.id)!;this.db.prepare('UPDATE notes SET project_id=NULL,subcategory_id=NULL,backlog_position=?,updated_at=?,revision=revision+1 WHERE id=?').run(note.kind==='task'?this.nextBacklogPosition(null):0,Date.now(),item.id)}
-      this.db.prepare('UPDATE drafts SET category_id=NULL,subcategory_id=NULL,updated_at=?,revision=revision+1 WHERE category_id=?').run(Date.now(),id)
+      const items = this.db.prepare('SELECT id,kind FROM notes WHERE project_id=? ORDER BY backlog_position,id').all(id) as { id: string; kind: string }[]
+      const clearCategory = this.db.prepare('UPDATE notes SET project_id=NULL,subcategory_id=NULL,backlog_position=?,updated_at=?,revision=revision+1 WHERE id=?')
+      const now = Date.now()
+      for (const item of items) {
+        clearCategory.run(item.kind === 'task' ? this.nextBacklogPosition(null) : 0, now, item.id)
+      }
+      this.db.prepare('UPDATE drafts SET category_id=NULL,subcategory_id=NULL,updated_at=?,revision=revision+1 WHERE category_id=?').run(now, id)
       this.db.prepare('DELETE FROM categories WHERE id=?').run(id)
     })
     remove()
@@ -497,8 +514,12 @@ export class Store {
 
   reorderTags(_categoryId: string | null, ids: string[]) {
     const existing = this.taxonomy().tags
-    if (ids.length!==existing.length || new Set(ids).size!==ids.length || ids.some(id=>!existing.some(tag=>tag.id===id))) throw new AppError('INVALID_REORDER','The tag list changed.')
-    this.db.transaction(()=>ids.forEach((id,position)=>this.db.prepare('UPDATE item_tags SET position=? WHERE id=?').run(position,id)))(); this.changeSequence++
+    if (ids.length !== existing.length || new Set(ids).size !== ids.length || ids.some((id) => !existing.some((tag) => tag.id === id))) throw new AppError('INVALID_REORDER', 'The tag list changed.')
+    this.db.transaction(() => {
+      const update = this.db.prepare('UPDATE item_tags SET position=? WHERE id=?')
+      ids.forEach((id, position) => update.run(position, id))
+    })()
+    this.changeSequence++
   }
   createTag(name: string, _categoryId: string | null = null): TagRecord {
     const clean=name.trim().replace(/\s+/g,' ')
@@ -547,9 +568,13 @@ export class Store {
     })(); this.changeSequence++
   }
   reorderSubcategories(categoryId: string, ids: string[]) {
-    const existing=this.taxonomy().subcategories.filter(item=>item.categoryId===categoryId)
-    if (ids.length!==existing.length || new Set(ids).size!==ids.length || ids.some(id=>!existing.some(item=>item.id===id))) throw new AppError('INVALID_REORDER','The subcategory list changed.')
-    this.db.transaction(()=>ids.forEach((id,position)=>this.db.prepare('UPDATE subcategories SET position=? WHERE id=?').run(position,id)))(); this.changeSequence++
+    const existing = this.taxonomy().subcategories.filter((item) => item.categoryId === categoryId)
+    if (ids.length !== existing.length || new Set(ids).size !== ids.length || ids.some((id) => !existing.some((item) => item.id === id))) throw new AppError('INVALID_REORDER', 'The subcategory list changed.')
+    this.db.transaction(() => {
+      const update = this.db.prepare('UPDATE subcategories SET position=? WHERE id=?')
+      ids.forEach((id, position) => update.run(position, id))
+    })()
+    this.changeSequence++
   }
   migrationStatus() {
     const row=this.db.prepare("SELECT value FROM app_state WHERE key='taxonomy-upgrade'").get() as {value:string}|undefined
@@ -640,10 +665,13 @@ export class Store {
     const previous = this.db.prepare('SELECT tag_id FROM note_tags WHERE note_id=?').all(id) as { tag_id: string }[]
     const removed = new Set(previous.map(({ tag_id }) => tag_id))
     this.db.prepare('DELETE FROM note_tags WHERE note_id=?').run(id)
+    const insertTag = this.db.prepare('INSERT INTO item_tags(id,name,position) VALUES(?,?,(SELECT coalesce(max(position),-1)+1 FROM item_tags)) ON CONFLICT(name) DO NOTHING')
+    const selectTag = this.db.prepare('SELECT id FROM item_tags WHERE name=? COLLATE NOCASE')
+    const insertNoteTag = this.db.prepare('INSERT INTO note_tags(note_id,tag_id) VALUES(?,?)')
     for (const name of tags) {
-      this.db.prepare('INSERT INTO item_tags(id,name,position) VALUES(?,?,(SELECT coalesce(max(position),-1)+1 FROM item_tags)) ON CONFLICT(name) DO NOTHING').run(randomUUID(), name)
-      const tag = this.db.prepare('SELECT id FROM item_tags WHERE name=? COLLATE NOCASE').get(name) as { id: string }
-      this.db.prepare('INSERT INTO note_tags(note_id,tag_id) VALUES(?,?)').run(id, tag.id)
+      insertTag.run(randomUUID(), name)
+      const tag = selectTag.get(name) as { id: string }
+      insertNoteTag.run(id, tag.id)
       if (!removed.delete(tag.id)) {
         const key = taggedTaskOrderKey([tag.id])
         this.saveTaggedOrder(key, [id, ...this.taggedOrder(key).filter(taskId => taskId !== id)])
@@ -1073,15 +1101,17 @@ export class Store {
 
   private replaceItemImages(id: string, images: NonNullable<ItemUpdate['images']>) {
     if (images.length > 5 || new Set(images.map(image => image.id)).size !== images.length) throw new AppError('INVALID_IMAGE', 'Choose up to five distinct images.')
+    const selectImage = this.db.prepare('SELECT id,mime_type AS mimeType,data FROM item_images WHERE id=? AND note_id=?')
     const rows = images.map(image => {
       if (image.dataUrl !== undefined) return { id: randomUUID(), ...decodeImage(image.dataUrl) }
-      const row = this.db.prepare('SELECT id,mime_type AS mimeType,data FROM item_images WHERE id=? AND note_id=?').get(image.id, id) as { id: string; mimeType: ImageRef['mimeType']; data: Buffer } | undefined
+      const row = selectImage.get(image.id, id) as { id: string; mimeType: ImageRef['mimeType']; data: Buffer } | undefined
       if (!row) throw new AppError('INVALID_IMAGE', 'This attached image is no longer available.')
       return row
     })
     if (rows.reduce((total, row) => total + row.data.length, 0) > 20_000_000) throw new AppError('INVALID_IMAGE', 'Images can total up to 20 MB.')
     this.db.prepare('DELETE FROM item_images WHERE note_id=?').run(id)
-    rows.forEach((row, position) => this.db.prepare('INSERT INTO item_images(id,note_id,position,mime_type,data) VALUES(?,?,?,?,?)').run(row.id, id, position, row.mimeType, row.data))
+    const insertImage = this.db.prepare('INSERT INTO item_images(id,note_id,position,mime_type,data) VALUES(?,?,?,?,?)')
+    rows.forEach((row, position) => insertImage.run(row.id, id, position, row.mimeType, row.data))
   }
 
   updateItem(id: string, expectedRevision: number, body: string, tags: string[], requestedCategoryId?: string | null, images?: (ImageRef & { dataUrl?: string })[], requestedSubcategoryId?: string | null, bodyHtml?: string | null) {
@@ -1138,7 +1168,14 @@ export class Store {
     this.changeSequence++
   }
   permanentlyDelete(ids: string[]) {
-    const transaction = this.db.transaction(() => { for (const id of ids) { this.db.prepare('DELETE FROM note_search WHERE note_id=?').run(id); this.db.prepare('DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL').run(id) } })
+    const deleteSearch = this.db.prepare('DELETE FROM note_search WHERE note_id=?')
+    const deleteNote = this.db.prepare('DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL')
+    const transaction = this.db.transaction(() => {
+      for (const id of ids) {
+        deleteSearch.run(id)
+        deleteNote.run(id)
+      }
+    })
     transaction(); this.changeSequence++
   }
   emptyTrash() {
@@ -1149,7 +1186,8 @@ export class Store {
     transaction(); this.changeSequence++
   }
   private changeRows(ids: string[], sql: string, ...common: number[]) {
-    const transaction = this.db.transaction(() => { for (const id of ids) this.db.prepare(sql).run(...common, id) })
+    const statement = this.db.prepare(sql)
+    const transaction = this.db.transaction(() => { for (const id of ids) statement.run(...common, id) })
     transaction(); this.changeSequence++
   }
 

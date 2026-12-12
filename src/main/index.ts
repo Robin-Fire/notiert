@@ -1,19 +1,26 @@
-import { horizonOf, horizonLabels } from '../shared/taskHorizons'
-import { TasksQuerySchema, TaskWorkspaceMoveSchema, TaskWorkspaceUndoSchema, TaskWorkspaceCreateSchema } from '../shared/contracts'
-import { TaggedTaskReorderSchema } from '../shared/contracts'
 import { z as Z } from 'zod'
-import { ItemUpdateSchema, TaskCompletionSchema, TaskCompletionUndoSchema } from '../shared/contracts'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, Menu, nativeImage, powerMonitor, screen, shell, Tray, type Display } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, shell, Tray, type Display } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import os from 'node:os'
-import { randomUUID } from 'node:crypto'
 import { Store } from './storage/database'
 import { SettingsStore } from './settings'
-import { CalendarHoursSchema, SettingsPatchSchema, PlannerTaskCreateSchema, PlannerTaskScheduleSchema, PlannerEventTimingSchema } from '../shared/contracts'
-import { CaptureRecentUpdateSchema, CaptureSubmitSchema, CategoryNameSchema, CategoryUpdateSchema, CategoriesReorderSchema, TagsReorderSchema, DeletedPlannerEventSchema, IdsSchema, ItemCategorySchema, ItemFilterSchema, ItemBodyUpdateSchema, PlannerBacklogQuerySchema, PlannerBacklogReorderSchema, PlannerCompleteSchema, PlannerEventInputSchema, PlannerMoveSchema, PlannerQuerySchema, PlannerReadySchema, TagNameSchema, TagUpdateSchema } from '../shared/contracts'
+import { createBackupService } from './backup'
+import {
+  CalendarHoursSchema, CaptureAddImageSchema, CaptureDismissReasonSchema, CaptureDraftUpdateSchema,
+  CaptureRecentUpdateSchema, CaptureRemoveImageSchema, CaptureSubmitSchema, CategoriesReorderSchema,
+  CategoryNameSchema, CategoryUpdateSchema, CopyImageDataUrlSchema, DeletedPlannerEventSchema, IdsSchema,
+  ItemBodyUpdateSchema, ItemCategorySchema, ItemFilterSchema, ItemTagsUpdateSchema, ItemUpdateSchema,
+  MigrationReviewResolveSchema, OpenCaptureContextSchema, PlannerBacklogQuerySchema,
+  PlannerBacklogReorderSchema, PlannerCompleteSchema, PlannerEventInputSchema, PlannerEventTimingSchema,
+  PlannerMoveSchema, PlannerQuerySchema, PlannerReadySchema, PlannerTaskCreateSchema,
+  PlannerTaskScheduleSchema, SettingsPatchSchema, SubcategoriesReorderSchema, SubcategoryCreateSchema,
+  SubcategoryUpdateSchema, TaggedTaskReorderSchema, TagNameSchema, TagsReorderSchema, TagUpdateSchema,
+  TaskCompletionSchema, TaskCompletionUndoSchema, TasksQuerySchema, TaskWorkspaceCreateSchema,
+  TaskWorkspaceMoveSchema, TaskWorkspaceUndoSchema,
+} from '../shared/contracts'
 import { AppError, messageOf } from '../shared/errors'
 import { toLocalISODate } from '../shared/plannerDates'
 
@@ -69,7 +76,8 @@ function protect(win: BrowserWindow) {
   if (settings.get().captureProtection) win.setContentProtection(true)
 }
 
-function secureWindow(win: BrowserWindow, preload: string) {
+function secureWindow(win: BrowserWindow, kind: 'capture' | 'tasks') {
+  const allowedUrl = rendererUrl(kind)
   win.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const target = new URL(url)
@@ -80,15 +88,13 @@ function secureWindow(win: BrowserWindow, preload: string) {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event, target) => {
-    const isLocal = target.startsWith('file://') || target.startsWith(process.env.ELECTRON_RENDERER_URL ?? 'http://127.0.0.1:5173')
-    if (!isLocal) event.preventDefault()
+    if (target !== allowedUrl) event.preventDefault()
   })
   win.webContents.on('will-attach-webview', (event) => event.preventDefault())
   win.webContents.on('context-menu', (event) => event.preventDefault())
   win.webContents.on('did-fail-load', (_event, code) => {
     console.error('renderer-load-failed', { code })
   })
-  void preload
 }
 
 function rendererUrl(kind: 'capture' | 'tasks') {
@@ -316,15 +322,26 @@ function settingsView() {
 }
 
 function roleHandler(channel: string, role: 'capture' | 'tasks', handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) {
-  const { ipcMain } = require('electron') as typeof import('electron')
   ipcMain.handle(channel, async (event, ...args) => {
     if (!isTrusted(event, role)) throw new AppError('UNTRUSTED_SENDER', 'This action is not available from this window.')
     return safeResult(() => handler(event, ...args))
   })
 }
 
+const backups = createBackupService({
+  getStore: () => store,
+  requireStore,
+  settings,
+  getTasksWindow: () => tasksWindow,
+  broadcastSettingsChange,
+  broadcastTaxonomyChange,
+})
+
+function showTasksDialog(options: Electron.MessageBoxOptions) {
+  return tasksWindow && !tasksWindow.isDestroyed() ? dialog.showMessageBox(tasksWindow, options) : dialog.showMessageBox(options)
+}
+
 function registerIpc() {
-  const { ipcMain } = require('electron') as typeof import('electron')
   roleHandler('updates:status', 'tasks', () => updateStatus)
   roleHandler('updates:check', 'tasks', async () => { if (!app.isPackaged) return; await autoUpdater.checkForUpdates() })
   roleHandler('updates:install', 'tasks', () => { if (updateStatus.status === 'downloaded') autoUpdater.quitAndInstall(); })
@@ -352,64 +369,64 @@ function registerIpc() {
   roleHandler('capture:tags', 'capture', () => requireStore().listTags())
   roleHandler('capture:subcategories', 'capture', () => requireStore().taxonomy().subcategories)
   roleHandler('capture:update-draft', 'capture', (_event, raw) => {
-    const input = raw as { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
-    if (typeof input.body !== 'string' || [...input.body].length > 50_000 || input.body.length > 200_000 || !Number.isInteger(input.generation) || !Number.isInteger(input.revision) || (input.categoryId !== undefined && input.categoryId !== null && !/^[0-9a-f-]{36}$/i.test(input.categoryId))) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
-    const bodyHtml = Z.string().max(600_000).nullable().optional().parse(input.bodyHtml)
-    const next = requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), bodyHtml)
+    const parsed = CaptureDraftUpdateSchema.safeParse(raw)
+    if (!parsed.success) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
+    const input = parsed.data
+    const next = requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, input.subcategoryId, input.tags, input.captureKind, input.bodyHtml)
     rememberCaptureCategory(input.generation, input.revision)
     return { revision: next }
   })
   roleHandler('capture:flush-before-quit', 'capture', (_event, raw) => {
-    const input = raw as { body: string; bodyHtml?: string | null; generation: number; revision: number; categoryId?: string | null; subcategoryId?: string | null; tags?:string[]; captureKind?: 'task' }
-    if (typeof input.body !== 'string' || [...input.body].length > 50_000 || input.body.length > 100_000 || !Number.isInteger(input.generation) || input.generation < 0 || !Number.isInteger(input.revision) || input.revision < 0 || (input.categoryId !== undefined && input.categoryId !== null && !/^[0-9a-f-]{36}$/i.test(input.categoryId))) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
-    const bodyHtml = Z.string().max(600_000).nullable().optional().parse(input.bodyHtml)
-    return { revision: requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), bodyHtml) }
+    const parsed = CaptureDraftUpdateSchema.safeParse(raw)
+    if (!parsed.success) throw new AppError('INVALID_INPUT', 'This draft is too large or invalid.')
+    const input = parsed.data
+    return { revision: requireStore().updateDraft(input.body, input.generation, input.revision, input.categoryId ?? null, input.subcategoryId, input.tags, input.captureKind, input.bodyHtml) }
   })
   roleHandler('capture:submit', 'capture', (_event, raw) => {
     const input = CaptureSubmitSchema.parse(raw)
-    const id = requireStore().submitCapture(input.requestId, input.generation, input.body, input.categoryId ?? null, Z.string().uuid().nullable().optional().parse(input.subcategoryId), Z.array(TagNameSchema).max(20).optional().parse(input.tags), Z.literal('task').optional().parse(input.captureKind), input.bodyHtml)
+    const id = requireStore().submitCapture(input.requestId, input.generation, input.body, input.categoryId ?? null, input.subcategoryId, input.tags, input.captureKind, input.bodyHtml)
     captureCategory = { categoryId: input.categoryId ?? null, subcategoryId: input.subcategoryId ?? null }
     broadcastTaxonomyChange()
-    setImmediate(() => void makeAutomaticBackup())
+    setImmediate(() => void backups.makeAutomaticBackup())
     return { id }
   })
   roleHandler('capture:add-image', 'capture', (_event, raw) => {
-    const input = raw as { generation?: unknown; dataUrl?: unknown }
-    if (!Number.isInteger(input?.generation) || typeof input?.dataUrl !== 'string') throw new AppError('INVALID_IMAGE', 'The pasted image is invalid.')
-    return requireStore().addDraftImage(input.generation as number, input.dataUrl)
+    const parsed = CaptureAddImageSchema.safeParse(raw)
+    if (!parsed.success) throw new AppError('INVALID_IMAGE', 'The pasted image is invalid.')
+    return requireStore().addDraftImage(parsed.data.generation, parsed.data.dataUrl)
   })
   roleHandler('capture:remove-image', 'capture', (_event, raw) => {
-    const input = raw as { generation?: unknown; id?: unknown }
-    if (!Number.isInteger(input?.generation) || typeof input?.id !== 'string') throw new AppError('INVALID_IMAGE', 'The image could not be removed.')
-    requireStore().removeDraftImage(input.generation as number, input.id)
+    const parsed = CaptureRemoveImageSchema.safeParse(raw)
+    if (!parsed.success) throw new AppError('INVALID_IMAGE', 'The image could not be removed.')
+    requireStore().removeDraftImage(parsed.data.generation, parsed.data.id)
   })
   roleHandler('capture:dismiss', 'capture', (_event, reason) => {
-    if (!['escape', 'blur', 'saved'].includes(reason)) throw new AppError('INVALID_INPUT', 'Invalid dismiss reason.')
+    if (!CaptureDismissReasonSchema.safeParse(reason).success) throw new AppError('INVALID_INPUT', 'Invalid dismiss reason.')
     captureWindow?.hide()
   })
   roleHandler('items:list', 'tasks', (_event, raw) => requireStore().listItems(ItemFilterSchema.parse(raw)))
   roleHandler('items:tags', 'tasks', () => requireStore().listTags())
   roleHandler('items:taxonomy', 'tasks', () => requireStore().taxonomy())
-  roleHandler('items:subcategory:create','tasks',(_event,raw)=> { const input=Z.object({name:TagNameSchema,categoryId:Z.string().uuid()}).parse(raw); const result=requireStore().createSubcategory(input.name,input.categoryId); broadcastTaxonomyChange(); return result })
-  roleHandler('items:subcategory:update','tasks',(_event,raw)=> { const input=Z.object({id:Z.string().uuid(),name:TagNameSchema,color:Z.string().regex(/^#[0-9a-f]{6}$/i)}).parse(raw); requireStore().updateSubcategory(input.id,input.name,input.color); broadcastTaxonomyChange() })
-  roleHandler('items:subcategory:delete','tasks',(_event,raw)=> { requireStore().deleteSubcategory(IdsSchema.element.parse(raw)); broadcastTaxonomyChange() })
-  roleHandler('items:subcategories:reorder','tasks',(_event,raw)=> { const input=Z.object({categoryId:Z.string().uuid(),ids:IdsSchema}).parse(raw); requireStore().reorderSubcategories(input.categoryId,input.ids); broadcastTaxonomyChange() })
-  roleHandler('items:migration-status','tasks',()=>requireStore().migrationStatus())
-  roleHandler('items:migration-acknowledge','tasks',()=>requireStore().acknowledgeMigration())
-  roleHandler('items:migration-review','tasks',()=>requireStore().migrationReview())
-  roleHandler('items:migration-review:resolve','tasks',(_event,raw)=> { const input=Z.object({id:Z.string().uuid(),expectedRevision:Z.number().int().nonnegative(),subcategoryId:Z.string().uuid().nullable(),categoryId:Z.string().uuid().nullable().optional()}).parse(raw); requireStore().resolveMigrationReview(input.id,input.expectedRevision,input.subcategoryId,input.categoryId); broadcastTaxonomyChange() })
+  roleHandler('items:subcategory:create', 'tasks', (_event, raw) => { const input = SubcategoryCreateSchema.parse(raw); const result = requireStore().createSubcategory(input.name, input.categoryId); broadcastTaxonomyChange(); return result })
+  roleHandler('items:subcategory:update', 'tasks', (_event, raw) => { const input = SubcategoryUpdateSchema.parse(raw); requireStore().updateSubcategory(input.id, input.name, input.color); broadcastTaxonomyChange() })
+  roleHandler('items:subcategory:delete', 'tasks', (_event, raw) => { requireStore().deleteSubcategory(IdsSchema.element.parse(raw)); broadcastTaxonomyChange() })
+  roleHandler('items:subcategories:reorder', 'tasks', (_event, raw) => { const input = SubcategoriesReorderSchema.parse(raw); requireStore().reorderSubcategories(input.categoryId, input.ids); broadcastTaxonomyChange() })
+  roleHandler('items:migration-status', 'tasks', () => requireStore().migrationStatus())
+  roleHandler('items:migration-acknowledge', 'tasks', () => requireStore().acknowledgeMigration())
+  roleHandler('items:migration-review', 'tasks', () => requireStore().migrationReview())
+  roleHandler('items:migration-review:resolve', 'tasks', (_event, raw) => { const input = MigrationReviewResolveSchema.parse(raw); requireStore().resolveMigrationReview(input.id, input.expectedRevision, input.subcategoryId, input.categoryId); broadcastTaxonomyChange() })
   roleHandler('items:category:create', 'tasks', (_event, raw) => { const result = requireStore().createCategory(CategoryNameSchema.parse(raw)); broadcastTaxonomyChange('tasks'); return result })
   roleHandler('items:category:update', 'tasks', (_event, raw) => { const input = CategoryUpdateSchema.parse(raw); const result = requireStore().updateCategory(input.id, input.name, input.color); broadcastTaxonomyChange('tasks'); return result })
   roleHandler('items:category:delete', 'tasks', (_event, raw) => { requireStore().deleteCategory(IdsSchema.element.parse(raw)); broadcastTaxonomyChange() })
   roleHandler('items:categories:reorder', 'tasks', (_event, raw) => { const input = CategoriesReorderSchema.parse(raw); requireStore().reorderCategories(input.ids); broadcastTaxonomyChange('tasks') })
   roleHandler('items:tags:reorder', 'tasks', (_event, raw) => { const input = TagsReorderSchema.parse(raw); requireStore().reorderTags(input.categoryId, input.ids); broadcastTaxonomyChange('tasks') })
-  roleHandler('items:tag:create', 'tasks', (_event, raw) => { const input = raw as { name?: unknown; categoryId?: unknown }; const name = TagNameSchema.parse(input?.name); const categoryId = null; const result = requireStore().createTag(name, categoryId); broadcastTaxonomyChange('tasks'); return result })
+  roleHandler('items:tag:create', 'tasks', (_event, raw) => { const input = raw as { name?: unknown; categoryId?: unknown }; const name = TagNameSchema.parse(input?.name); const result = requireStore().createTag(name, null); broadcastTaxonomyChange('tasks'); return result })
   roleHandler('items:tag:update', 'tasks', (_event, raw) => { const input = TagUpdateSchema.parse(raw); requireStore().updateTag(input.id, input.categoryId, input.color, input.name); broadcastTaxonomyChange() })
   roleHandler('items:tag:delete', 'tasks', (_event, raw) => { requireStore().deleteTag(IdsSchema.element.parse(raw)); broadcastTaxonomyChange() })
   roleHandler('items:get', 'tasks', (_event, id) => requireStore().getItem(String(id)))
   roleHandler('items:image', 'tasks', (_event, id) => requireStore().getItemImage(String(id)))
   roleHandler('items:copy-image', 'tasks', async (_event, raw) => {
-    const dataUrl = Z.string().max(7_000_000).regex(/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/).parse(raw)
+    const dataUrl = CopyImageDataUrlSchema.parse(raw)
     const image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) throw new AppError('INVALID_IMAGE', 'This image could not be copied.')
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
@@ -420,20 +437,20 @@ function registerIpc() {
     broadcastTaxonomyChange(); return result
   })
   roleHandler('items:set-category', 'tasks', (_event, raw) => { const input = ItemCategorySchema.parse(raw); requireStore().setItemCategory(input.id, input.categoryId, input.subcategoryId); broadcastTaxonomyChange() })
-  roleHandler('items:set-tags', 'tasks', (_event, raw) => { const input = raw as { id?: unknown; tags?: unknown }; if (typeof input?.id !== 'string' || !Array.isArray(input.tags) || input.tags.length > 20 || input.tags.some((tag) => typeof tag !== 'string' || tag.length > 80)) throw new AppError('INVALID_INPUT', 'Choose up to 20 valid tags.'); requireStore().setItemTags(input.id, input.tags as string[]); broadcastTaxonomyChange() })
+  roleHandler('items:set-tags', 'tasks', (_event, raw) => { const parsed = ItemTagsUpdateSchema.safeParse(raw); if (!parsed.success) throw new AppError('INVALID_INPUT', 'Choose up to 20 valid tags.'); requireStore().setItemTags(parsed.data.id, parsed.data.tags); broadcastTaxonomyChange() })
   roleHandler('items:trash', 'tasks', (_event, raw) => { const ids = IdsSchema.parse(raw); requireStore().trash(ids); broadcastTaxonomyChange() })
   roleHandler('items:restore', 'tasks', (_event, raw) => { const ids = IdsSchema.parse(raw); requireStore().restore(ids); broadcastTaxonomyChange() })
   roleHandler('items:delete-permanently', 'tasks', async (_event, raw) => {
     const db = requireStore()
     const ids = [...new Set(IdsSchema.parse(raw))].filter((id) => { const note = db.getItem(id); return note !== null && note.deletedAt !== null })
     if (!ids.length) return
-    const response = await dialog.showMessageBox(tasksWindow!, { type: 'warning', buttons: ['Cancel', 'Delete permanently'], defaultId: 0, cancelId: 0, title: 'Delete permanently?', message: `Permanently delete ${ids.length} ${ids.length === 1 ? 'task' : 'tasks'}?`, detail: 'This cannot be undone. Independent backups may still contain them.' })
+    const response = await showTasksDialog({ type: 'warning', buttons: ['Cancel', 'Delete permanently'], defaultId: 0, cancelId: 0, title: 'Delete permanently?', message: `Permanently delete ${ids.length} ${ids.length === 1 ? 'task' : 'tasks'}?`, detail: 'This cannot be undone. Independent backups may still contain them.' })
     if (response.response === 1) { db.permanentlyDelete(ids); broadcastTaxonomyChange() }
   })
   roleHandler('items:empty-trash', 'tasks', async () => {
     const count = requireStore().listItems({ query: '', scope: 'trash', sort: 'newest', includeCompleted: false, limit: 1 }).total
     if (!count) return
-    const response = await dialog.showMessageBox(tasksWindow!, { type: 'warning', buttons: ['Cancel', 'Empty trash'], defaultId: 0, cancelId: 0, title: 'Empty trash?', message: `Permanently delete all ${count} ${count === 1 ? 'task' : 'tasks'} in Trash?`, detail: 'This cannot be undone. Independent backups may still contain them.' })
+    const response = await showTasksDialog({ type: 'warning', buttons: ['Cancel', 'Empty trash'], defaultId: 0, cancelId: 0, title: 'Empty trash?', message: `Permanently delete all ${count} ${count === 1 ? 'task' : 'tasks'} in Trash?`, detail: 'This cannot be undone. Independent backups may still contain them.' })
     if (response.response === 1) { requireStore().emptyTrash(); broadcastTaxonomyChange() }
   })
   roleHandler('items:copy', 'tasks', (_event, raw) => { const ids = IdsSchema.parse(raw); const value = requireStore().getDraftText(ids); clipboard.writeText(value); return value })
@@ -501,16 +518,10 @@ function registerIpc() {
     if (error) throw new AppError('OPEN_FOLDER_FAILED', 'The data folder could not be opened.')
   })
   roleHandler('settings:displays', 'tasks', () => screen.getAllDisplays().map((display, index) => ({ id: display.id, label: `Display ${index + 1}${display.id === screen.getPrimaryDisplay().id ? ' · Primary' : ''}`, primary: display.id === screen.getPrimaryDisplay().id })))
-  roleHandler('data:export', 'tasks', async (_event, raw) => exportData(raw))
-  roleHandler('data:backup', 'tasks', async () => backupToUserPath())
-  roleHandler('data:restore', 'tasks', async () => restoreBackup())
-  roleHandler('data:diagnostics', 'tasks', async () => {
-    const result = await dialog.showSaveDialog(tasksWindow!, { title: 'Export diagnostics', defaultPath: path.join(app.getPath('documents'), `captured-diagnostics-${new Date().toISOString().slice(0, 10)}.txt`), filters: [{ name: 'Text', extensions: ['txt'] }] })
-    if (result.canceled || !result.filePath) return
-    const integrity = store ? 'ok' : 'unavailable'
-    const contents = [`captured diagnostics`, `Date: ${new Date().toISOString()}`, `Version: ${app.getVersion()}`, `Electron: ${process.versions.electron}`, `Windows: ${os.release()}`, `Shortcut registered: ${globalShortcut.isRegistered(settings.get().shortcut)}`, `Database: ${integrity}`].join('\n')
-    fs.writeFileSync(result.filePath, contents, 'utf8')
-  })
+  roleHandler('data:export', 'tasks', async (_event, raw) => backups.exportData(raw))
+  roleHandler('data:backup', 'tasks', async () => backups.backupToUserPath())
+  roleHandler('data:restore', 'tasks', async () => backups.restoreBackup())
+  roleHandler('data:diagnostics', 'tasks', async () => backups.exportDiagnostics())
   ipcMain.on('capture:resize', (event, rawHeight: unknown) => {
     if (!isTrusted(event, 'capture') || typeof rawHeight !== 'number' || !Number.isFinite(rawHeight)) return
     const win = captureWindow
@@ -523,15 +534,15 @@ function registerIpc() {
     const captureWidth = Math.min(CAPTURE_WIDTH, Math.max(378, width - 14))
     win.setBounds({ x: Math.round(x + (width - captureWidth) / 2), y: Math.round(y + workHeight - height - 15), width: captureWidth, height }, false)
   })
-  ipcMain.on('windows:open-capture', (event,raw) => {
-    if(event.sender!==tasksWindow?.webContents)return
+  ipcMain.on('windows:open-capture', (event, raw) => {
+    if (event.sender !== tasksWindow?.webContents) return
     try {
-      const context=raw===undefined?null:Z.object({categoryId:Z.string().uuid().nullable(),subcategoryId:Z.string().uuid().nullable().optional(),tags:Z.array(TagNameSchema).max(20).optional()}).parse(raw)
-      const draft=context&&!captureWindow?.isVisible()?requireStore().prepareCaptureContext(context.categoryId,context.subcategoryId??null,context.tags):null
+      const context = raw === undefined ? null : OpenCaptureContextSchema.parse(raw)
+      const draft = context && !captureWindow?.isVisible() ? requireStore().prepareCaptureContext(context.categoryId, context.subcategoryId ?? null, context.tags) : null
       if (draft) captureCategory = { categoryId: draft.categoryId, subcategoryId: draft.subcategoryId }
       showCapture()
-      if(draft)captureWindow?.webContents.send('capture:state',draft)
-    }catch{showCapture()}
+      if (draft) captureWindow?.webContents.send('capture:state', draft)
+    } catch { showCapture() }
   })
   ipcMain.on('items:ready', (event) => {
     if (event.sender !== tasksWindow?.webContents || notesReady) return
@@ -552,107 +563,6 @@ function registerIpc() {
     if (typeof payload.saved !== 'boolean' || typeof payload.body !== 'string' || [...payload.body].length > 50_000) return
     void handleQuitResponse(payload.saved, payload.body)
   })
-}
-
-async function exportData(raw: unknown) {
-  const input = raw as { format?: string; scope?: string; ids?: string[] }
-  if (!input || !['txt', 'md'].includes(input.format ?? '') || !['selected', 'all', 'full'].includes(input.scope ?? '')) throw new AppError('INVALID_INPUT', 'Choose a supported export format and scope.')
-  const db = requireStore()
-  const rows = input.scope === 'selected'
-    ? (IdsSchema.parse(input.ids).map((id) => db.getItem(id)).filter(Boolean) as NonNullable<ReturnType<Store['getItem']>>[])
-    : db.recentItems(input.scope === 'full' ? 'full' : 'all')
-  const taskMetadata = db.taskExportMetadata(rows.map((row) => row.id))
-  const legacyMeetingLabels = new Map(db.legacyMeetingLabels().map((meeting) => [meeting.id, meeting.title]))
-  const ext = input.format as 'txt' | 'md'
-  const filename = `captured-export-${new Date().toISOString().slice(0, 10)}.${ext}`
-  const choice = await dialog.showSaveDialog(tasksWindow!, { title: 'Export tasks', defaultPath: path.join(app.getPath('documents'), filename), filters: [{ name: ext === 'md' ? 'Markdown' : 'Text', extensions: [ext] }] })
-  if (choice.canceled || !choice.filePath) return
-  const list = rows.map((row) => {
-    const meetingId = 'meeting_id' in row ? row.meeting_id : row.meetingId
-    const title = meetingId ? legacyMeetingLabels.get(meetingId) : null
-    const kind = 'kind' in row ? row.kind ?? 'note' : 'note'
-    const tags = 'tags' in row ? row.tags : ('tag_names' in row && row.tag_names ? row.tag_names.split(String.fromCharCode(31)) : [])
-    const taskStatus = 'status' in row ? row.status : 'task_status' in row ? row.task_status : null
-    const plannedDate = 'plannedDate' in row ? row.plannedDate : 'planned_date' in row ? row.planned_date : null
-    const dueDate = 'dueDate' in row ? row.dueDate : 'due_date' in row ? row.due_date : null
-    const task = taskMetadata.get(row.id)
-    const effectivePlannedDate = plannedDate ?? task?.plannedDate ?? null
-    const planState = kind !== 'task' ? '' : task?.plannedStartAt != null && task.plannedEndAt != null ? `Scheduled ${new Date(task.plannedStartAt).toLocaleString()} – ${new Date(task.plannedEndAt).toLocaleString()}` : effectivePlannedDate ? `Planned ${effectivePlannedDate}` : task?.ready ? 'Ready' : 'Backlog'
-    const intentionState = task?.intention ? `Priority: ${horizonLabels[horizonOf(task.intention, toLocalISODate(new Date()))]}` : ''
-    const metadata = [kind === 'task' ? `To-do${taskStatus === 'done' ? ' · Done' : ''}` : kind === 'inbox' ? 'Inbox' : 'ItemRecord', task?.categoryName ? `Category ${task.categoryName}` : '', task?.subcategoryName ? `Subcategory ${task.subcategoryName}`:'', intentionState, planState, ...tags.map((tag) => `#${tag}`), dueDate ? `Due ${dueDate}` : ''].filter(Boolean).join(' · ')
-    const images = db.getItem(row.id)?.images ?? []
-    const imageText = images.map((image, index) => `![Image ${index + 1}](${db.getItemImage(image.id)})`).join('\n\n')
-    const body = [metadata, row.body, imageText].filter(Boolean).join('\n\n')
-    const date = new Date('created_at' in row ? row.created_at : row.createdAt).toLocaleString()
-    const deleted = 'deleted_at' in row ? row.deleted_at : row.deletedAt
-    const status = deleted ? ' · In Trash' : ''
-    return ext === 'md' ? `## ${date}${title ? ` · ${title.replace(/[\\[\]#]/g, '')}` : ''}${status}\n\n${body}` : `${date}${title ? ` — ${title}` : ''}${status}\n${body}`
-  })
-  fs.writeFileSync(choice.filePath, list.join(ext === 'md' ? '\n\n---\n\n' : '\n\n────────────────────\n\n'), 'utf8')
-}
-
-async function backupToUserPath() {
-  const result = await dialog.showSaveDialog(tasksWindow!, { title: 'Create SQLite backup', defaultPath: path.join(app.getPath('documents'), `captured-backup-${new Date().toISOString().slice(0, 10)}.sqlite`), filters: [{ name: 'SQLite backup', extensions: ['sqlite', 'db'] }] })
-  if (result.canceled || !result.filePath) return
-  if (path.resolve(result.filePath) === path.resolve(requireStore().path)) throw new AppError('INVALID_BACKUP_PATH', 'Choose a separate file for the backup.')
-  try {
-    await requireStore().backupTo(result.filePath)
-    settings.patch({ lastBackupAt: Date.now(), backupWarning: false })
-  } catch (error) {
-    fs.rmSync(result.filePath, { force: true })
-    settings.patch({ backupWarning: true })
-    broadcastSettingsChange()
-    throw error
-  }
-  broadcastSettingsChange()
-}
-
-async function restoreBackup() {
-  const result = await dialog.showOpenDialog(tasksWindow!, { title: 'Restore SQLite backup', properties: ['openFile'], filters: [{ name: 'SQLite backup', extensions: ['sqlite', 'db'] }] })
-  if (result.canceled || !result.filePaths[0]) return
-  const db = requireStore()
-  const candidate = result.filePaths[0]
-  if (path.resolve(candidate) === path.resolve(db.path)) throw new AppError('INVALID_BACKUP_PATH', 'Choose a backup file, not the database currently in use.')
-  db.checkIntegrity(candidate)
-  const confirmation = await dialog.showMessageBox(tasksWindow!, { type: 'warning', buttons: ['Cancel', 'Restore backup'], defaultId: 0, cancelId: 0, title: 'Replace current notes?', message: 'Restore this backup and replace the current database?', detail: 'A safety backup of current data will be created first.' })
-  if (confirmation.response !== 1) return
-  await createAutomaticBackup('pre-restore')
-  db.replaceWith(candidate)
-  broadcastTaxonomyChange()
-}
-
-const backupDirectory = () => path.join(app.getPath('userData'), 'backups')
-async function createAutomaticBackup(label = new Date().toISOString().slice(0, 10)) {
-  if (!store) return
-  const folder = backupDirectory()
-  let target = ''
-  try {
-    fs.mkdirSync(folder, { recursive: true })
-    target = path.join(folder, `${label}-${Date.now()}.sqlite`)
-    await store.backupTo(target)
-    settings.patch({ lastBackupAt: Date.now(), backupWarning: false })
-    broadcastSettingsChange()
-  } catch (error) {
-    if (target) fs.rmSync(target, { force: true })
-    settings.patch({ backupWarning: true })
-    broadcastSettingsChange()
-    throw error
-  }
-  if (/^\d{4}-\d{2}-\d{2}/.test(label)) {
-    const files = fs.readdirSync(folder).filter((name) => /^\d{4}-\d{2}-\d{2}-\d+\.sqlite$/.test(name)).sort().reverse()
-    for (const file of files.slice(7)) fs.rmSync(path.join(folder, file), { force: true })
-  } else {
-    const older = fs.readdirSync(folder).filter((name) => name.startsWith(`${label}-`) && name.endsWith('.sqlite')).sort().reverse().slice(1)
-    for (const file of older) fs.rmSync(path.join(folder, file), { force: true })
-  }
-}
-async function makeAutomaticBackup() {
-  if (!store) return
-  const today = new Date().toISOString().slice(0, 10)
-  const folder = backupDirectory()
-  fs.mkdirSync(folder, { recursive: true })
-  if (fs.readdirSync(folder).some((file) => file.startsWith(`${today}-`))) return
-  try { await createAutomaticBackup(today) } catch (error) { console.error('backup-failed', messageOf(error)) }
 }
 
 const isLoginLaunch = process.argv.includes('--login-startup')

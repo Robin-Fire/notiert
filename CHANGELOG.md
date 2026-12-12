@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.33 - 2026-12-12
+
+- Guard dialog window references, unify draft and task length validation, and prevent concurrent daily auto-backups using local dates.
+- Extract backup/export/diagnostics into a dedicated main-process module, centralize IPC validation schemas, and share TipTap editor utilities across Quick Capture and task dialogs.
+- Hoist prepared SQLite statements out of loops and remove redundant per-row queries in export and bulk workspace moves.
+- Tighten production Content-Security-Policy and window navigation checks.
+
 ## 0.1.32 - 2026-12-04
 
 - Replace the Quick Capture title bar with a single top bar combining formatting controls, expand, and close actions.

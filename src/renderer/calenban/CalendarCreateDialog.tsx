@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { EventDialog } from './EventDialog'
 import { collectTags, TagEditor } from '../components/TagEditor'
 import { TaskDescriptionField, type TaskDescription } from '../components/TaskDescriptionField'
+import { isTaskDescriptionTooLong } from '../components/taskEditorUtils'
 import { useImagePaste } from '../components/useImagePaste'
 import type { TagRecord, PlannerEventInput, PlannerTaskCreate } from '../../shared/contracts'
 import { localDateTime } from '../../shared/calendarSchedule'
@@ -44,7 +45,7 @@ export function CalendarCreateDialog({ draft, onClose, onMeeting, onTask }: { dr
   if (kind === 'meeting') return <EventDialog event="new" initialDate={toLocalISODate(draft.start)} initialInterval={draft} extraContent={switcher} onClose={onClose} onSave={onMeeting} />
   return <div className="modal-backdrop"><form ref={form} className="dialog-card event-dialog" role="dialog" aria-modal="true" aria-labelledby="create-task-title" onKeyDown={keys} onSubmit={async (event) => {
     event.preventDefault(); if (busy || imageEdit.isPending() || !hasContent) return
-    if (description.body.length > 50_000 || (description.bodyHtml?.length ?? 0) > 600_000) { setError('Shorten the task description before saving.'); return }
+    if (isTaskDescriptionTooLong(description)) { setError('Shorten the task description before saving.'); return }
     const startAt = new Date(start).getTime(), endAt = new Date(end).getTime()
     if (!draft.ready && (!Number.isFinite(startAt) || (!Number.isFinite(endAt) || endAt <= startAt))) { setError('Choose valid start and end times.'); return }
     setBusy(true); setError('')
